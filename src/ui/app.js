@@ -1190,7 +1190,16 @@ function movePrompt(sourceSide,targetSide,id,beforeId,quiet,skipUndo,resolution)
   if(!quiet)notifyDroppedPrompts(plan,'条目已放置到目标位置');
   return id;
 }
-let outerScrollTouch=null;function isOuterScrollSurface(target){if(!target||typeof target.closest!=='function')return false;/* 预设列表和所有浮层拥有独立滚动：其手势不得转交给外层对比页。 */if(target.closest('.pcm-migration-modal,.pcm-replace-panel,.pcm-ai-stitch,[data-temp-library],.pcm-list,.pcm-picker,.pcm-pane-resizer,.pcm-wb-list,.pcm-wb-modal,.pcm-wb-select-menu'))return false;if(target.closest('button,input,select,textarea,label,a'))return false;return Boolean(target.closest('.pcm-dialog,.pcm-app,.pcm-header,.pcm-lists,.pcm-pane,.pcm-pane-head,.pcm-tools,.pcm-summary'));}function onOuterScrollTouchStart(event){if(!isOuterScrollSurface(event.target)||event.touches.length!==1)return;const point=event.touches[0],dialog=document.getElementById(APP_ID+'-dialog');outerScrollTouch={dialog,lastY:point.clientY,startY:point.clientY,moved:false};}function onOuterScrollTouchMove(event){if(!outerScrollTouch||event.touches.length!==1)return;if(touchDrag?.holding||regexDrag?.holding){outerScrollTouch=null;return;}const point=event.touches[0],delta=outerScrollTouch.lastY-point.clientY,dialog=outerScrollTouch.dialog,maxScroll=Math.max(0,dialog.scrollHeight-dialog.clientHeight),canMoveOuter=delta>0?dialog.scrollTop<maxScroll:delta<0?dialog.scrollTop>0:false;if(!canMoveOuter)return;if(!outerScrollTouch.moved&&Math.abs(point.clientY-outerScrollTouch.startY)<4)return;outerScrollTouch.moved=true;outerScrollTouch.lastY=point.clientY;event.preventDefault();event.stopPropagation();dialog.scrollTop=Math.max(0,Math.min(maxScroll,dialog.scrollTop+delta));}function onOuterScrollTouchEnd(){outerScrollTouch=null;}
+let outerScrollTouch=null;
+function isOuterScrollSurface(target){
+  if(!target||typeof target.closest!=='function')return false;
+  // 快照页的正文、条目列表和整页由浏览器接续滚动，外层手势不能提前取消 touchmove。
+  if(target.closest('.pcm-snapshot-manager'))return false;
+  if(target.closest('.pcm-migration-modal,.pcm-replace-panel,.pcm-ai-stitch,[data-temp-library],.pcm-list,.pcm-picker,.pcm-pane-resizer,.pcm-wb-list,.pcm-wb-modal,.pcm-wb-select-menu'))return false;
+  if(target.closest('button,input,select,textarea,label,a'))return false;
+  return Boolean(target.closest('.pcm-dialog,.pcm-app,.pcm-header,.pcm-lists,.pcm-pane,.pcm-pane-head,.pcm-tools,.pcm-summary'));
+}
+function onOuterScrollTouchStart(event){if(!isOuterScrollSurface(event.target)||event.touches.length!==1)return;const point=event.touches[0],dialog=document.getElementById(APP_ID+'-dialog');outerScrollTouch={dialog,lastY:point.clientY,startY:point.clientY,moved:false};}function onOuterScrollTouchMove(event){if(!outerScrollTouch||event.touches.length!==1)return;if(touchDrag?.holding||regexDrag?.holding){outerScrollTouch=null;return;}const point=event.touches[0],delta=outerScrollTouch.lastY-point.clientY,dialog=outerScrollTouch.dialog,maxScroll=Math.max(0,dialog.scrollHeight-dialog.clientHeight),canMoveOuter=delta>0?dialog.scrollTop<maxScroll:delta<0?dialog.scrollTop>0:false;if(!canMoveOuter)return;if(!outerScrollTouch.moved&&Math.abs(point.clientY-outerScrollTouch.startY)<4)return;outerScrollTouch.moved=true;outerScrollTouch.lastY=point.clientY;event.preventDefault();event.stopPropagation();dialog.scrollTop=Math.max(0,Math.min(maxScroll,dialog.scrollTop+delta));}function onOuterScrollTouchEnd(){outerScrollTouch=null;}
 // 普通预设条目是拖动区域：长按菜单可能早于拖动计时器触发，不能依赖 holding。
 // 仅拦截真实列表条目，正文编辑、搜索输入与迁移预览保留各自的原生菜单行为。
 function onRowContextMenu(event){
