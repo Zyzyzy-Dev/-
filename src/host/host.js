@@ -2292,14 +2292,14 @@ async function installNativeGroupControls() {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
     return Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]));
   });
-  const saveSettingsChecked = async ({ preferenceKind } = {}) => {
+  const saveSettingsChecked = async ({ preferenceKind, settingsAlreadySaved = false } = {}) => {
     // 开关仅核验自身，柏宝箱并行更新分组缓存不应令开关保存误报失败。
     const preferenceOnly = preferenceKind === 'preset' || preferenceKind === 'regex';
     const signature = data => preferenceOnly
       ? data.extension_settings?.preset_compare_native_groups?.[preferenceKind] !== false
       : fingerprint(data);
     const expected = signature({ extension_settings: extensions.extension_settings, oai_settings: openai.oai_settings });
-    await script.saveSettings();
+    if (!settingsAlreadySaved) await script.saveSettings();
     // 宿主可能延迟保存；只重读核验，不能重复写入整份设置覆盖其他扩展的新改动。
     const deadline = Date.now() + 8000;
     for (const delay of (preferenceOnly ? [0, 250, 750, 1500] : [0])) {

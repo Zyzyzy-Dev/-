@@ -20,11 +20,29 @@
 .pcm-persona-columns{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;align-items:start}
 .pcm-persona-column{border:1px solid var(--persona-edge);border-radius:12px;background:var(--persona-surface);padding:14px;display:flex;flex-direction:column;gap:10px;min-width:0}
 .pcm-persona-workbench h3{font-size:15px;margin:0}
+.pcm-persona-column-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.pcm-persona-diff-toggle{display:inline-flex;align-items:center;gap:6px;font-size:12px;white-space:nowrap;cursor:pointer}
+.pcm-persona-workbench .pcm-persona-diff-toggle>input{width:15px;height:15px;min-height:0;margin:0;padding:0;accent-color:var(--pcm-selection-edge,#78945c);cursor:pointer}
+.pcm-persona-compare-options{display:flex;flex-direction:column;gap:7px}
+.pcm-persona-compare-options>select{width:100%;font-size:12px}
 .pcm-persona-identity{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;overflow-wrap:anywhere}
 .pcm-persona-identity strong{font-size:14px}
 .pcm-persona-identity small{font-size:11px;color:var(--persona-muted);overflow-wrap:anywhere}
 .pcm-persona-avatar{width:36px;height:36px;object-fit:cover;border-radius:8px;flex:0 0 36px}
 .pcm-persona-editor{width:100%;min-height:280px;max-height:65vh;font-size:14px!important;text-align:left}
+.pcm-persona-editwrap{position:relative;min-width:0}
+.pcm-persona-editwrap>.pcm-persona-editor{display:block;position:relative;margin:0}
+/* 与预设编辑相同的透明装饰层：只画背景，正文、光标、选区和触摸仍由原 textarea 处理。 */
+.pcm-persona-backdrop{position:absolute;margin:0;border:0;white-space:pre-wrap;overflow-wrap:anywhere;overflow:hidden;pointer-events:none;box-sizing:border-box;contain:layout paint;z-index:1;background:transparent!important}
+.pcm-persona-backdrop,.pcm-persona-backdrop *{color:transparent!important;-webkit-text-fill-color:transparent!important;text-shadow:none!important}
+.pcm-persona-backdrop>span{display:block;min-height:1.65em;border-radius:2px}
+.pcm-persona-editwrap:not(.is-comparing)>.pcm-persona-backdrop{display:none}
+.pcm-persona-backdrop .add{background:rgba(46,160,67,.26)}
+.pcm-persona-backdrop .del{background:rgba(220,53,69,.25)}
+.pcm-persona-backdrop .add.paired{background:rgba(46,160,67,.10)}
+.pcm-persona-backdrop .del.paired{background:rgba(220,53,69,.09)}
+.pcm-persona-backdrop .add .a{background:rgba(46,160,67,.43);border-radius:2px}
+.pcm-persona-backdrop .del .d{background:rgba(220,53,69,.40);border-radius:2px}
 .pcm-persona-count{margin-left:auto;white-space:nowrap;color:var(--persona-muted)}
 .pcm-persona-hint{font-size:12px;line-height:1.55;color:var(--persona-muted);overflow-wrap:anywhere;margin:0;display:block}
 .pcm-persona-reference-name{min-height:18px;color:var(--persona-muted);overflow-wrap:anywhere}

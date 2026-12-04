@@ -1,7 +1,9 @@
 // 用户人设工作台：底稿与参考对比、锁定段落、AI 候选审阅及手动保存；不切换宿主人设。
 import { sourceOffset, displayOffset, applyEditorText } from '../editor-text.js';
 
-import { diffLines, createIdentifier } from '../../preset/core.js';
+import { diffLines, buildRows, createIdentifier } from '../../preset/core.js';
+
+import { buildSearchRows } from '../../preset/ui/search-highlight.js';
 
 import { makePersonaDraftInput, assertPersonaCandidateCurrent } from '../draft.js';
 
@@ -14,7 +16,7 @@ const node = (tag, cls = '', text) => {
 
 const copy = value => JSON.parse(JSON.stringify(value));
 
-const labelFor = persona => [ persona.name || '未命名人设', persona.title, persona.id ].filter(Boolean).join(' · ');
+const baseLabelFor = persona => [ persona.name || '未命名人设', persona.title ].filter(Boolean).join(' · ');
 
 const selectionOf = area => ({
   start: area.selectionStart,
@@ -26,12 +28,29 @@ export function createPersonaPanel({host: host, onBack: onBack = () => {}, onClo
   element.setAttribute('aria-label', '人设工作台');
   let disposed = false, loading = true, saving = false, modalPending = false, task = null, connectionRevision = 0, modelRevision = 0;
   let personas = [], currentId = null, source = null, originalDescription = '', description = '', name = '新用户人设', locks = [], history = [], revision = 0;
+  let personaLabels = new Map(), compareTimer = null, comparedTarget, comparedDraft, compareRows, chosenCompareTarget = false;
+  const composingAreas = new Set();
   let selected = {
     start: 0,
     end: 0
   }, selectionMode = false, referenceId = '', candidate = null, candidateBase = null, previousCandidate = null, materialsDirty = false;
   const sessionId = createIdentifier();
   const rootAbort = new AbortController;
+  function labelFor(persona) {
+    return personaLabels.get(persona.id) || baseLabelFor(persona);
+  }
+  function rebuildPersonaLabels() {
+    const groups = new Map();
+    for (const persona of personas) {
+      const label = baseLabelFor(persona);
+      if (!groups.has(label)) groups.set(label, []);
+      groups.get(label).push(persona);
+    }
+    personaLabels = new Map();
+    for (const [label, items] of groups) items.forEach((item, index) => {
+      personaLabels.set(item.id, label + (items.length > 1 ? '（同名 ' + (index + 1) + '/' + items.length + '）' : ''));
+    });
+  }
   function button(text, fn, cls = '') {
     const b = node('button', 'menu_button' + (cls ? ' ' + cls : ''), text);
     b.type = 'button';
@@ -228,11 +247,11 @@ export function createPersonaPanel({host: host, onBack: onBack = () => {}, onClo
       avatar.alt = '';
       sourceIdentity.append(avatar);
     }
-    sourceIdentity.append(node('strong', '', source ? source.name || '未命名人设' : '空白新建'), node('small', '', source ? [ source.title, source.id, currentId === source.id ? '酒馆当前人设' : '' ].filter(Boolean).join(' · ') : '填写名称和正文后可另存到酒馆'));
+    sourceIdentity.append(node('strong', '', source ? source.name || '未命名人设' : '空白新建'), node('small', '', source ? [ source.title, currentId === source.id ? '酒馆当前人设' : '' ].filter(Boolean).join(' · ') : '填写名称和正文后可另存到酒馆'));
   }
   function paintControls() {
     const busy = loading || saving;
-    for (const control of [ sourceSelect, newButton, refreshButton, nameInput, editor, referenceSelect, reference, referenceMode, instruction, scope, lockButton, undoButton, revertButton, borrowButton, apiProfile, modelInput, fetchModels, modelSelect, timeoutInput, outputInput, urlInput, keyInput ]) control.disabled = busy;
+    for (const control of [ sourceSelect, newButton, refreshButton, nameInput, editor, referenceSelect, reference, referenceMode, compareToggle, compareTarget, instruction, scope, lockButton, undoButton, revertButton, borrowButton, apiProfile, modelInput, fetchModels, modelSelect, timeoutInput, outputInput, urlInput, keyInput ]) control.disabled = busy;
     undoButton.disabled = busy || !history.length;
     revertButton.disabled = busy || description === originalDescription;
     borrowButton.disabled = busy || !reference.value.trim();
@@ -252,16 +271,60 @@ export function createPersonaPanel({host: host, onBack: onBack = () => {}, onClo
     generateButton.textContent = task ? '正在生成…' : previousCandidate ? '基于候选继续微调' : '生成候选';
     element.setAttribute('aria-busy', String(loading || saving || !!task));
   }
+  function syncCompareScroll(area, backdrop) {
+    backdrop.scrollTop = area.scrollTop;
+    backdrop.scrollLeft = area.scrollLeft;
+  }
+  function paintCompareSide(area, backdrop, side) {
+    const style = getComputedStyle(area);
+    for (const prop of [ 'fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'lineHeight', 'letterSpacing', 'wordSpacing', 'textIndent', 'textTransform', 'textAlign', 'direction', 'tabSize', 'whiteSpace', 'overflowWrap', 'wordBreak' ]) backdrop.style[prop] = style[prop];
+    // 使用文本框的客户区，滚动条、手动调整大小及窄屏换行都与可编辑正文对齐。
+    backdrop.style.width = area.clientWidth + 'px';
+    backdrop.style.height = area.clientHeight + 'px';
+    backdrop.style.left = area.offsetLeft + area.clientLeft + 'px';
+    backdrop.style.top = area.offsetTop + area.clientTop + 'px';
+    for (const edge of [ 'Top', 'Right', 'Bottom', 'Left' ]) backdrop.style['padding' + edge] = style['padding' + edge];
+    const rows = buildSearchRows(compareRows, side, '');
+    const fragment = document.createDocumentFragment();
+    for (const row of rows) {
+      const line = node('span', row.t === ' ' ? 'ctx' : (row.t === '-' ? 'del' : 'add') + (row.paired ? ' paired' : ''));
+      for (const segment of row.segs) line.append(segment.t === ' ' ? document.createTextNode(segment.text) : node('span', segment.t === '-' ? 'd' : 'a', segment.text));
+      fragment.append(line);
+    }
+    backdrop.replaceChildren(fragment);
+    syncCompareScroll(area, backdrop);
+  }
   function paintCompare() {
-    diffBody.replaceChildren();
-    if (!compareDetails.open) return;
-    const target = compareTarget.value === 'original' ? originalDescription : reference.value;
-    const operations = diffLines(target, description);
-    if (operations.every(([kind]) => kind === ' ')) {
-      diffBody.append(node('p', 'pcm-persona-hint', '两份正文相同。'));
+    clearTimeout(compareTimer);
+    if (disposed) return;
+    if (!chosenCompareTarget) compareTarget.value = reference.value.trim() ? 'reference' : 'original';
+    const enabled = compareToggle.checked, withReference = compareTarget.value === 'reference';
+    compareOptions.hidden = !enabled;
+    editorWrap.classList.toggle('is-comparing', enabled);
+    referenceWrap.classList.toggle('is-comparing', enabled && withReference);
+    if (!enabled || composingAreas.size) {
+      editorBackdrop.replaceChildren();
+      referenceBackdrop.replaceChildren();
       return;
     }
-    for (const [kind, text] of operations) diffBody.append(node('span', kind === '+' ? 'pcm-persona-diff-add' : kind === '-' ? 'pcm-persona-diff-remove' : '', (kind === ' ' ? '  ' : kind + ' ') + text + '\n'));
+    const target = withReference ? reference.value : originalDescription.replace(/\r\n?/g, '\n');
+    if (comparedTarget !== target || comparedDraft !== editor.value || !compareRows) {
+      comparedTarget = target;
+      comparedDraft = editor.value;
+      compareRows = buildRows(diffLines(target, editor.value));
+    }
+    paintCompareSide(editor, editorBackdrop, 'new');
+    if (withReference) paintCompareSide(reference, referenceBackdrop, 'old');
+    else referenceBackdrop.replaceChildren();
+    const removed = compareRows.filter(row => row.t === '-').length;
+    compareHint.textContent = compareRows.every(row => row.t === ' ') ? '两份正文相同。' : withReference ? '绿色：草稿新增或修改；红色：参考中被替换或删除的文字。' : '绿色：草稿相对原文新增或修改的文字。' + (removed ? ' 原文有 ' + removed + ' 行被替换或删除。' : '');
+  }
+  function scheduleCompare() {
+    clearTimeout(compareTimer);
+    // 装饰层不参与输入；输入法组合期间暂不绘制，避免旧标记与正在输入的字错位。
+    editorBackdrop.replaceChildren();
+    referenceBackdrop.replaceChildren();
+    if (compareToggle.checked && !composingAreas.size) compareTimer = setTimeout(paintCompare, 150);
   }
   function paintCandidate() {
     candidatePanel.hidden = !candidate;
@@ -358,6 +421,7 @@ export function createPersonaPanel({host: host, onBack: onBack = () => {}, onClo
       if (disposed) return;
       personas = Array.isArray(result) ? result : result.personas || [];
       currentId = Array.isArray(result) ? null : result.currentId;
+      rebuildPersonaLabels();
       fillPersonaSelect(sourceSelect);
       fillPersonaSelect(referenceSelect, {
         referencePicker: true
@@ -514,7 +578,7 @@ export function createPersonaPanel({host: host, onBack: onBack = () => {}, onClo
       description: description,
       name: name
     };
-    if (mode === 'update' && !await ask('把当前草稿保存到「' + (source.name || source.id) + '」？')) return;
+    if (mode === 'update' && !await ask('把当前草稿保存到「' + labelFor(source) + '」？')) return;
     if (mode === 'copy') {
       const entered = prompt ? await prompt('新用户人设的名称', name + (source ? '（副本）' : '')) : name;
       if (entered === null || entered === undefined) return;
@@ -551,6 +615,7 @@ export function createPersonaPanel({host: host, onBack: onBack = () => {}, onClo
       revision++;
       const existing = personas.findIndex(item => item.id === source.id);
       if (existing >= 0) personas[existing] = source; else personas.push(source);
+      rebuildPersonaLabels();
       fillPersonaSelect(sourceSelect);
       fillPersonaSelect(referenceSelect, {
         referencePicker: true
@@ -609,6 +674,9 @@ export function createPersonaPanel({host: host, onBack: onBack = () => {}, onClo
   editor.setAttribute('aria-label', '人设草稿正文');
   editor.spellcheck = false;
   editor.placeholder = '从空白开始填写人设，或在上方选择已有的人设作为底稿。';
+  const editorWrap = node('div', 'pcm-persona-editwrap'), editorBackdrop = node('pre', 'pcm-persona-backdrop');
+  editorBackdrop.setAttribute('aria-hidden', 'true');
+  editorWrap.append(editorBackdrop, editor);
   editor.addEventListener('input', () => {
     try {
       const next = applyEditorText(description, editor.value), nextSelection = editorSelection(next), nextLocks = mapEdit(description, next);
@@ -618,7 +686,7 @@ export function createPersonaPanel({host: host, onBack: onBack = () => {}, onClo
       selected = nextSelection;
       invalidate();
       paintLocks();
-      paintCompare();
+      scheduleCompare();
     } catch (error) {
       editor.value = description;
       showSelection(selected);
@@ -663,7 +731,7 @@ export function createPersonaPanel({host: host, onBack: onBack = () => {}, onClo
   editorActions.append(lockButton, undoButton, revertButton, count);
   const selectedLabel = node('small', 'pcm-persona-hint');
   const lockList = node('div', 'pcm-persona-locks'), lockEmpty = node('small', 'pcm-persona-hint', '选中喜欢的原句后可以锁定，微调时会逐字保留。');
-  draftColumn.append(node('h3', '', '人设草稿'), sourceIdentity, field('人设名称（用于新建或另存）', nameInput), editor, editorActions, selectedLabel, lockEmpty, lockList);
+  draftColumn.append(node('h3', '', '人设草稿'), sourceIdentity, field('人设名称（用于新建或另存）', nameInput), editorWrap, editorActions, selectedLabel, lockEmpty, lockList);
   const referenceSelect = node('select');
   referenceSelect.setAttribute('aria-label', '参考人设');
   referenceSelect.addEventListener('change', selectReference);
@@ -673,6 +741,9 @@ export function createPersonaPanel({host: host, onBack: onBack = () => {}, onClo
   reference.setAttribute('aria-label', '参考人设正文');
   reference.spellcheck = false;
   reference.placeholder = '选择另一份人设，或在这里粘贴想借用的文字。';
+  const referenceWrap = node('div', 'pcm-persona-editwrap'), referenceBackdrop = node('pre', 'pcm-persona-backdrop');
+  referenceBackdrop.setAttribute('aria-hidden', 'true');
+  referenceWrap.append(referenceBackdrop, reference);
   reference.addEventListener('select', inputChange);
   reference.addEventListener('input', () => {
     referenceId = '';
@@ -680,7 +751,7 @@ export function createPersonaPanel({host: host, onBack: onBack = () => {}, onClo
     referenceName.textContent = '手动参考文本';
     referenceIdentity.replaceChildren();
     inputChange();
-    paintCompare();
+    scheduleCompare();
   });
   const referenceMode = node('select');
   referenceMode.setAttribute('aria-label', 'AI 参考方式');
@@ -688,16 +759,32 @@ export function createPersonaPanel({host: host, onBack: onBack = () => {}, onClo
   referenceMode.addEventListener('change', inputChange);
   const borrowButton = button('借入选中文字', borrow);
   borrowButton.title = '参考框未选中文字时借入全文；插入草稿光标处，或替换草稿中选中的文字。';
-  referenceColumn.append(node('h3', '', '参考与借用'), field('参考人设', referenceSelect), referenceIdentity, referenceName, reference, field('交给 AI 时如何参考', referenceMode), borrowButton, node('small', 'pcm-persona-hint', '借入会替换草稿中选中的文字；草稿未选中时插入光标处。可撤回。'));
-  columns.append(draftColumn, referenceColumn);
-  const compareDetails = node('details', 'pcm-persona-compare'), compareSummary = node('summary', '', '查看正文差异');
+  const referenceHeading = node('div', 'pcm-persona-column-head'), compareLabel = node('label', 'pcm-persona-diff-toggle');
+  const compareToggle = node('input');
+  compareToggle.type = 'checkbox';
+  compareToggle.setAttribute('role', 'switch');
+  compareToggle.addEventListener('change', paintCompare);
+  compareLabel.append(compareToggle, node('span', '', '正文差异'));
+  referenceHeading.append(node('h3', '', '参考与借用'), compareLabel);
+  const compareOptions = node('div', 'pcm-persona-compare-options');
+  compareOptions.hidden = true;
   const compareTarget = node('select');
   compareTarget.setAttribute('aria-label', '对比对象');
   compareTarget.append(new Option('参考正文 ↔ 当前草稿', 'reference'), new Option('原始正文 ↔ 当前草稿', 'original'));
-  compareTarget.addEventListener('change', paintCompare);
-  const diffBody = node('pre', 'pcm-persona-diff');
-  compareDetails.addEventListener('toggle', paintCompare);
-  compareDetails.append(compareSummary, compareTarget, node('small', 'pcm-persona-hint', '− 对比对象中的文字　＋ 草稿中的文字'), diffBody);
+  compareTarget.addEventListener('change', () => { chosenCompareTarget = true; paintCompare(); });
+  const compareHint = node('small', 'pcm-persona-hint');
+  compareOptions.append(compareTarget, compareHint);
+  referenceColumn.append(referenceHeading, compareOptions, field('参考人设', referenceSelect), referenceIdentity, referenceName, referenceWrap, field('交给 AI 时如何参考', referenceMode), borrowButton, node('small', 'pcm-persona-hint', '借入会替换草稿中选中的文字；草稿未选中时插入光标处。可撤回。'));
+  columns.append(draftColumn, referenceColumn);
+  for (const [area, backdrop] of [ [ editor, editorBackdrop ], [ reference, referenceBackdrop ] ]) {
+    area.addEventListener('scroll', () => syncCompareScroll(area, backdrop));
+    area.addEventListener('compositionstart', () => { composingAreas.add(area); scheduleCompare(); });
+    area.addEventListener('compositionend', () => { composingAreas.delete(area); scheduleCompare(); });
+  }
+  const compareObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(paintCompare) : null;
+  compareObserver?.observe(editor);
+  compareObserver?.observe(reference);
+  window.addEventListener('resize', paintCompare, { signal: rootAbort.signal });
   const ai = node('details', 'pcm-persona-ai');
   ai.open = true;
   ai.append(node('summary', '', 'AI 生成与持续微调'));
@@ -858,7 +945,7 @@ export function createPersonaPanel({host: host, onBack: onBack = () => {}, onClo
   const footerHint = node('small', 'pcm-persona-hint', '确认草稿内容后，手动保存到酒馆。');
   const saveButton = button('保存到原人设', () => save('update'), 'pcm-primary'), copyButton = button('另存为新人设', () => save('copy'));
   footer.append(footerHint, saveButton, copyButton);
-  body.append(sourceBar, columns, compareDetails, ai, candidatePanel);
+  body.append(sourceBar, columns, ai, candidatePanel);
   element.append(header, status, body, footer);
   element.addEventListener('keydown', event => {
     if (event.key === 'Escape') {
@@ -899,6 +986,8 @@ export function createPersonaPanel({host: host, onBack: onBack = () => {}, onClo
       if (disposed) return;
       disposed = true;
       rootAbort.abort();
+      clearTimeout(compareTimer);
+      compareObserver?.disconnect();
       const id = task?.id;
       task = null;
       if (id) void host.request('ai-stitch-cancel', {

@@ -33,6 +33,7 @@
 .pcm-snapshot-home-icon{padding:15px;color:var(--home-accent);transform:rotate(3deg)}
 .pcm-toolbox-card-copy{flex:1;min-width:0}
 .pcm-toolbox-card-copy strong{display:block;font-size:25px;line-height:1.4;font-weight:750;letter-spacing:.04em}
+.pcm-home-test-label{display:inline-block;vertical-align:middle;padding:1px 6px;border:1px solid var(--home-accent);border-radius:5px;color:var(--home-accent);font-size:11px;font-weight:600;line-height:1.4;letter-spacing:0;white-space:nowrap}
 .pcm-toolbox-card-copy small{display:block;margin-top:5px;font-size:13px;line-height:1.15;color:var(--home-muted)}
 .pcm-toolbox-card-copy small span{display:block;white-space:nowrap}
 .pcm-home-card-go{display:grid;place-items:center;flex:0 0 38px;width:38px;height:38px;padding:9px;border:2px solid var(--home-accent);border-radius:48% 52% 46% 54%;color:var(--home-accent)}

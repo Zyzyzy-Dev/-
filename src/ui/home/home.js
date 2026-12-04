@@ -39,7 +39,7 @@ export function createToolboxHome({ themeIcon, onCycleTheme }) {
       </button>
       <button type="button" class="pcm-toolbox-card" data-action="open-persona">
         <span class="pcm-toolbox-card-icon pcm-snapshot-home-icon" aria-hidden="true">${svg('<circle cx="10" cy="8" r="4"/><path d="M2 21v-2a8 8 0 0 1 11-7m1 9 2.8-.6 5.2-5.2-2.2-2.2-5.2 5.2Z"/>')}</span>
-        <span class="pcm-toolbox-card-copy"><strong>人设工作台</strong><small><span>对比用户人设 · 选段缝合</span><span>AI 生成与微调 · 另存新人设</span></small></span>
+        <span class="pcm-toolbox-card-copy"><strong>人设工作台 <span class="pcm-home-test-label">测试</span></strong><small><span>对比用户人设 · 选段缝合</span><span>AI 生成与微调 · 另存新人设</span></small></span>
         <span class="pcm-home-card-go" aria-hidden="true">${arrow}</span>
       </button>
       <button type="button" class="pcm-toolbox-card" data-action="open-api-manager">
