@@ -775,12 +775,12 @@ async function snapshotReadBooks(env, names, context, includeContent=false) {
   }
   return books;
 }
-async function snapshotCaptureResources(env, context, scope = {worlds:true,regex:true}) {
+async function snapshotCaptureResources(env, context, scope = {worlds:true,regex:true}, options) {
   const resources=clone(snapshotResourceSummary(env,context));
   resources.version=2;resources.worlds={global:scope.worlds ? resources.worlds.global : []};
   resources.regex={global:scope.regex ? resources.regex.global : [],preset:[],character:[]};
   resources.worldEntries=await snapshotReadBooks(env,resources.worlds.global,context);
-  return validateSnapshotResources(resources);
+  return validateSnapshotResources(resources, options);
 }
 function snapshotPresetDraft(env, presetName, orderCharacterId) {
   const selected=snapshotContext(env).presetName===presetName;
@@ -823,7 +823,7 @@ async function readSnapshotEditor(env, payload) {
   }
   delete draft.regex;delete draft.editor;
   if(!draft.resources){
-    draft.resources=await snapshotCaptureResources(env,context);
+    draft.resources=await snapshotCaptureResources(env,context,undefined,{editing:true});
     if(existing){
       warnings.push('旧快照未保存世界书条目配置和正则，本次已从当前设置补齐；请检查后保存。');
       draft.resources.worlds.global=[...draft.worldNames];
@@ -833,7 +833,8 @@ async function readSnapshotEditor(env, payload) {
     }else draft.worldNames=[...draft.resources.worlds.global];
   }
   if(draft.resources.worlds.character?.length||draft.resources.worlds.chat?.length)warnings.push('快照现在仅保存全局世界书，旧版角色与聊天附加挂载不再应用。');
-  draft.resources=normalizeSnapshotResources(draft.resources);
+  // 编辑时可查看并取消有问题的世界书；保存、分享和应用仍严格校验所选范围。
+  draft.resources=normalizeSnapshotResources(draft.resources,{editing:true});
   const preset=draft.presetName===context.presetName?env.openai.oai_settings:readPresetByName(env.manager,draft.presetName);
   if(!preset)throw new Error('找不到预设「'+draft.presetName+'」');
   if (!draft.scope.regex) draft.resources.regex={global:captureRegexSwitches(snapshotRegexSources(env,preset).global),preset:[],character:[]};
@@ -1079,14 +1080,17 @@ function syncSnapshotRegexCaches(env, context, plans, journal) {
     }
   }
 }
-function syncSnapshotOriginalBook(env, data) {
+function syncSnapshotOriginalBook(env, data, saved) {
   if (!data.originalData || typeof env.world.setWIOriginalDataValue!=='function') return;
-  for (const entry of Object.values(data.entries)) {
+  const restored=new Map(saved.entries.map(item=>[item.uid,item.settings]));
+  for (const [key,entry] of Object.entries(data.entries)) {
+    const uid=entry.uid ?? key, settings=restored.get(String(uid));
+    if (!settings) continue;
     for (const [field,path] of Object.entries(env.world.originalWIDataKeyMap || {})) {
-      if (!['content','comment','enabled'].includes(field) && entry[field]!==undefined) env.world.setWIOriginalDataValue(data,entry.uid,path,entry[field]);
+      if (!['content','comment','enabled'].includes(field) && Object.hasOwn(settings,field)) env.world.setWIOriginalDataValue(data,uid,path,entry[field]);
     }
-    env.world.setWIOriginalDataValue(data,entry.uid,'enabled',!entry.disable);
-    env.world.setWIOriginalDataValue(data,entry.uid,'position',entry.position===0?'before_char':'after_char');
+    if (Object.hasOwn(settings,'disable')) env.world.setWIOriginalDataValue(data,uid,'enabled',!entry.disable);
+    if (Object.hasOwn(settings,'position')) env.world.setWIOriginalDataValue(data,uid,'position',entry.position===0?'before_char':'after_char');
   }
 }
 async function writeSnapshotCharacterRegex(env, character, scripts) {
@@ -1122,7 +1126,7 @@ async function prepareSnapshotResources(env, snapshot, context, allowMissingWorl
       await new Promise(resolve=>setTimeout(resolve,100));
     } while (true);
     if (snapshot.importedShare===true) assertNoShareConflicts(shareBookChecks(saved,shareBookIndex(current)));
-    const plan=restoreWorldEntries(saved,current);syncSnapshotOriginalBook(env,plan.data);
+    const plan=restoreWorldEntries(saved,current);syncSnapshotOriginalBook(env,plan.data,saved);
     if (plan.missing.length) warnings.push(saved.name+' 已跳过缺失条目：'+plan.missing.join('、'));
     books.push({name:saved.name,before:clone(current),after:plan.data});
   }
