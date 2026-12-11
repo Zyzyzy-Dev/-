@@ -19,7 +19,7 @@ async function runWithFixture(work,generation){
  const backend={secrets:{api_key_custom:[{id:'current-secret',active:true,value:'SYNTHETIC_CURRENT'},{id:'named-secret',active:false,value:'SYNTHETIC_NAMED'}]},version:{pkgVersion:'1.18.0',agent:'SillyTavern'}};
  globalThis.fetch=async(url,options={})=>{
   const body=options.body?JSON.parse(options.body):undefined;calls.push({url,body,signal:options.signal});
-  if(url==='/version')return response(backend.version);
+  if(url==='/version'){await backend.beforeVersion?.();return response(backend.version);}
   if(url==='/api/secrets/read'){await backend.beforeSecrets?.();return response(backend.secrets);}
   if(url==='/api/backends/chat-completions/status')return response({data:[{id:'b'},{id:'a'},{id:'a'}]});
   if(url==='/api/backends/chat-completions/generate'){
@@ -128,6 +128,16 @@ test('另一面板刷新不会使旧方案版本重新有效，密钥读取期�
   backend.beforeSecrets=async()=>{profile.connection.custom_url='https://edited.example/v1';await namedSelection();};
   await assert.rejects(handleAiStitch('ai-stitch-models',edited),/版本已失效/);
   assert.ok(calls.every(call=>!call.url.startsWith('/api/backends/')));
+ });
+});
+test('始终采用通过版本校验时的方案内容，不读取等待宿主期间的中间状态',async()=>{
+ await runWithFixture(async({calls,environment,backend})=>{
+  const selection=await namedSelection(),profile=savedLibrary(environment).profiles[0];
+  const originalUrl=profile.connection.custom_url;
+  backend.beforeVersion=()=>{profile.connection.custom_url='https://intermediate.example/v1';};
+  backend.beforeSecrets=()=>{profile.connection.custom_url=originalUrl;};
+  await handleAiStitch('ai-stitch-models',selection);
+  assert.equal(calls.findLast(call=>call.url.endsWith('/status')).body.custom_url,originalUrl);
  });
 });
 test('空密钥方案不会继承活动密钥，丢失的密钥引用则拒绝模型请求',async()=>{

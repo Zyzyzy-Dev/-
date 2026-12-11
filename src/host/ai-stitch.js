@@ -48,13 +48,13 @@ function readNamedProfile(profileId,profileVersion,e,persona){
 }
 async function connection({profileId,profileVersion},e){
  const savedPersonaProfile=Boolean(profileId)&&profileVersion!==undefined;
- const profile=profileId?readNamedProfile(profileId,profileVersion,e,savedPersonaProfile):null;
+ const profile=profileId?clone(readNamedProfile(profileId,profileVersion,e,savedPersonaProfile)):null;
  const version=await json('/version',undefined,e.script);
  // Only claim the upstream contract actually inspected. Derivative backends need a separate adapter.
  const match=/^1\.(\d+)\./.exec(String(version.pkgVersion||''));
  if(!match||Number(match[1])<18||version.agent&&!String(version.agent).includes('SillyTavern'))throw Error('独立密钥调用需要已核验的普通 ST 1.18+ 接口；此宿主/TT 尚未验证，未切换连接');
  let config;
- if(profile)config={...normalizeApiProfile(clone(profile)),savedPersonaProfile};
+ if(profile)config={...normalizeApiProfile(profile),savedPersonaProfile};
  else {
   if(e.script.main_api!=='openai')throw Error('当前连接不是聊天补全；未切换到其他连接');
   const s=clone(e.openai.oai_settings),source=s.chat_completion_source;
