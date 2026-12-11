@@ -1,6 +1,7 @@
-// 在人设工作台中选取本轮 AI 使用的角色卡字段与世界书条目。
+// 选择本轮人设生成使用的角色、角色资料和世界书，开关只作用于本工作台。
 export function createPersonaMaterialPicker({ host, root, node, button, field, onChange, onStateChange }) {
   let loaded, fieldIds = new Set(), entryIds = new Set(), turn = 0, trigger, pending = false;
+  const excludedBooks = new Set();
   const enabled = node('input');
   enabled.type = 'checkbox';
   const status = node('small', 'pcm-persona-hint');
@@ -11,23 +12,29 @@ export function createPersonaMaterialPicker({ host, root, node, button, field, o
   heading.id = 'pcm-persona-material-heading';
   dialog.setAttribute('aria-labelledby', heading.id);
   const content = node('div', 'pcm-persona-material-content');
-  const close = button('关闭', () => dialog.close());
+  const close = button('×', () => dialog.close(), 'pcm-persona-material-close');
+  close.setAttribute('aria-label', '关闭');
+  close.title = '关闭';
   const search = node('input');
   search.type = 'search';
   search.placeholder = '搜索角色';
   search.setAttribute('aria-label', '搜索角色');
-  dialog.append(heading, search, content, close);
+  const header = node('header', 'pcm-persona-material-header');
+  header.append(heading, close, search);
+  dialog.append(header, content);
   root.append(dialog);
 
   function show(title, opener, searchable) {
     trigger = opener;
     heading.textContent = title;
     content.replaceChildren();
+    content.scrollTop = 0;
     search.value = '';
     search.hidden = !searchable;
     search.oninput = null;
     dialog.showModal();
     if (searchable) search.focus();
+    else close.focus();
     return ++turn;
   }
 
@@ -36,19 +43,6 @@ export function createPersonaMaterialPicker({ host, root, node, button, field, o
     status.hidden = !enabled.checked || !status.textContent;
     choose.disabled = !enabled.checked || pending;
     configure.disabled = !enabled.checked || pending || !loaded;
-  }
-
-  function selectable(text, selected, select) {
-    const checkbox = node('input');
-    checkbox.type = 'checkbox';
-    checkbox.checked = selected;
-    checkbox.addEventListener('change', () => {
-      select(checkbox.checked);
-      onChange();
-    });
-    const control = field(text, checkbox);
-    control.classList.add('pcm-persona-material-check');
-    return control;
   }
 
   function entryKey(book, entry) {
@@ -65,6 +59,7 @@ export function createPersonaMaterialPicker({ host, root, node, button, field, o
         const query = search.value.trim().toLocaleLowerCase();
         const list = characters.filter(item => item.name.toLocaleLowerCase().includes(query));
         content.replaceChildren();
+        content.scrollTop = 0;
         for (const item of list) content.append(button(item.name, async () => {
           if (request !== turn || !dialog.open) return;
           const selection = ++turn;
@@ -77,7 +72,8 @@ export function createPersonaMaterialPicker({ host, root, node, button, field, o
             const { character, warnings } = await host.request('persona-character-material', { id: item.id });
             if (selection !== turn || !dialog.open) return;
             loaded = character;
-            fieldIds = new Set(character.fields.map(item => item.id));
+            fieldIds = new Set(character.fields.filter(isOptionalField).map(item => item.id));
+            excludedBooks.clear();
             entryIds = new Set(character.books.flatMap(book => book.entries
               .filter(entry => entry.enabled !== false).map(entry => entryKey(book, entry))));
             choose.textContent = character.name;
@@ -104,38 +100,82 @@ export function createPersonaMaterialPicker({ host, root, node, button, field, o
     }
   });
 
+  function isOptionalField(item) {
+    return !['description', 'first_mes', 'alternate_greetings'].includes(item.id);
+  }
+
+  // 阅读正文和选择材料是两个独立操作，键盘也能单独聚焦每个按钮。
+  function materialRow(title, body, { book = false, selected, change }) {
+    const row = node('div', book ? 'pcm-persona-book' : 'pcm-persona-material-entry');
+    const bar = node('div', 'pcm-persona-material-bar');
+    const reveal = node('button', 'pcm-persona-material-title', title);
+    reveal.type = 'button';
+    body.hidden = !book;
+    reveal.setAttribute('aria-expanded', String(book));
+    reveal.addEventListener('click', () => {
+      body.hidden = !body.hidden;
+      reveal.setAttribute('aria-expanded', String(!body.hidden));
+    });
+    const toggle = node('input');
+    toggle.type = 'checkbox';
+    toggle.checked = selected;
+    toggle.setAttribute('role', 'switch');
+    toggle.setAttribute('aria-label', (book ? '读取世界书 ' : '读取 ') + title);
+    toggle.addEventListener('change', () => {
+      change(toggle.checked);
+      onChange();
+    });
+    const hitArea = node('label', 'pcm-persona-material-switch');
+    hitArea.append(toggle);
+    bar.append(reveal, hitArea);
+    row.append(bar, body);
+    return row;
+  }
+
+  function entryRow(item, title, selection, key) {
+    const body = node('div', 'pcm-persona-material-text');
+    // 折叠时只显示标题，首次展开再填入可能很长的正文。
+    const row = materialRow(title, body, {
+      selected: selection.has(key),
+      change(checked) {
+        if (checked) selection.add(key);
+        else selection.delete(key);
+      }
+    });
+    row.querySelector('button').addEventListener('click', () => { body.textContent = item.content; }, {once:true});
+    return row;
+  }
+
+  function bookRow(book) {
+    const entries = node('div', 'pcm-persona-book-entries');
+    for (const entry of book.entries) entries.append(entryRow(entry, entry.name, entryIds, entryKey(book, entry)));
+    if (!book.entries.length) entries.append(node('p', 'pcm-persona-hint', '此世界书没有条目。'));
+    const applyBookState = active => {
+      for (const toggle of entries.querySelectorAll('input')) toggle.disabled = !active;
+    };
+    const active = !excludedBooks.has(book.name);
+    applyBookState(active);
+    return materialRow(book.name, entries, { book:true, selected:active, change(checked) {
+      if (checked) excludedBooks.delete(book.name);
+      else excludedBooks.add(book.name);
+      applyBookState(checked);
+    } });
+  }
+
   const configure = button('世界书设置', () => {
     show('世界书设置', configure, false);
-    if (loaded.fields.length) content.append(node('h4', '', '角色卡'));
-    for (const item of loaded.fields) {
-      const row = node('details');
-      row.append(node('summary', '', item.label), selectable('读取此字段', fieldIds.has(item.id), checked => {
-        if (checked) fieldIds.add(item.id);
-        else fieldIds.delete(item.id);
-      }), node('div', 'pcm-persona-material-text', item.content));
-      content.append(row);
-    }
-    content.append(node('h4', '', '世界书'));
-    if (!loaded.books.length) content.append(node('p', '', '此角色没有可读取的世界书。'));
-    for (const book of loaded.books) {
-      const group = node('details');
-      group.open = true;
-      group.append(node('summary', '', book.name));
-      for (const entry of book.entries) {
-        const key = entryKey(book, entry), item = node('details');
-        const row = node('div', 'pcm-persona-material-entry');
-        item.append(node('summary', '', entry.name), node('div', 'pcm-persona-material-text', entry.content));
-        const control = selectable('读取 ' + entry.name, entryIds.has(key), checked => {
-          if (checked) entryIds.add(key);
-          else entryIds.delete(key);
-        });
-        control.querySelector('input').setAttribute('aria-label', '读取 ' + entry.name);
-        control.firstChild.hidden = true;
-        row.append(control, item);
-        group.append(row);
-      }
-      if (!book.entries.length) group.append(node('p', '', '此世界书没有条目。'));
-      content.append(group);
+    const section = node('details', 'pcm-persona-material-section');
+    section.open = true;
+    section.append(node('summary', '', '角色世界书'));
+    for (const book of loaded.books) section.append(bookRow(book));
+    if (!loaded.books.length) section.append(node('p', 'pcm-persona-hint', '此角色没有关联世界书。'));
+    content.append(section);
+    const optionalFields = loaded.fields.filter(isOptionalField);
+    if (optionalFields.length) {
+      const other = node('details', 'pcm-persona-material-section');
+      other.append(node('summary', '', '其他角色资料'));
+      for (const item of optionalFields) other.append(entryRow(item, item.label, fieldIds, item.id));
+      content.append(other);
     }
   });
 
@@ -171,8 +211,8 @@ export function createPersonaMaterialPicker({ host, root, node, button, field, o
     get pending() { return pending; },
     capture() {
       if (!enabled.checked || !loaded) return null;
-      const fields = loaded.fields.filter(item => fieldIds.has(item.id));
-      const books = loaded.books.map(book => ({
+      const fields = loaded.fields.filter(item => item.id === 'description' || fieldIds.has(item.id));
+      const books = loaded.books.filter(book => !excludedBooks.has(book.name)).map(book => ({
         name: book.name,
         entries: book.entries.filter(entry => entryIds.has(entryKey(book, entry)))
           .map(({ id, name, content }) => ({ id, name, content }))

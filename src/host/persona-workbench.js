@@ -6,8 +6,7 @@ const fingerprint = value => JSON.stringify(value, (_key, item) => object(item)
   ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);
 const MAX_DESCRIPTION = 1000000;
 const CHARACTER_FIELDS = [
-  ['description','角色描述'], ['personality','角色性格'], ['scenario','情景'],
-  ['first_mes','开场白'], ['alternate_greetings','备选开场白'], ['mes_example','对话示例'],
+  ['description','角色描述'], ['personality','角色性格'], ['scenario','情景'], ['mes_example','对话示例'],
   ['creator_notes','作者备注'], ['system_prompt','角色系统提示'], ['post_history_instructions','历史后提示'],
 ];
 

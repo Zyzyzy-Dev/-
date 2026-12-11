@@ -63,11 +63,13 @@ test('选定方案在面板打开后被改动时拒绝发送生成请求',async(
   assert.equal(calls.some(call=>call.url==='/api/backends/chat-completions/generate'),false);
  });
 });
-test('所选角色材料只进入指定自定义方案的候选生成，可按同一快照重试',async()=>{
+test('所选角色材料去除旧开场白后进入指定方案，可按同一快照重试',async()=>{
  let attempt=0;
  await runWithFixture(async({calls})=>{
+  const fields=[{id:'description',label:'角色描述',content:'本轮角色描述'},{id:'scenario',label:'情景',content:'本轮角色所处情景'}];
   const input={...rawInput(),character:{id:'internal-avatar.png',name:'对戏角色',private:'未授权的内部值',
-   fields:[{id:'description',label:'描述',content:'本轮角色描述'}],
+   fields:[fields[0],{id:'first_mes',label:'开场白',content:'旧版首条消息'},
+    {id:'alternate_greetings',label:'备选开场白',content:'旧版备选消息'},fields[1]],
    books:[{name:'场景世界书',entries:[{id:'7',name:'地点',content:'本轮选择的地点'}]}]}};
   await handleAiStitch('ai-stitch-connections');
   const payload={id:'same-generation-id',profileId:'named',input,timeoutMinutes:1};
@@ -78,7 +80,8 @@ test('所选角色材料只进入指定自定义方案的候选生成，可按�
   assert.deepEqual(generation[0].body,generation[1].body);
   assert.equal(generation[1].body.custom_url,'https://named.example/v1');
   const context=JSON.parse(generation[1].body.messages[1].content);
-  assert.deepEqual(context.character,{name:input.character.name,fields:input.character.fields,books:input.character.books});
+  assert.deepEqual(context.character,{name:input.character.name,fields,books:input.character.books});
+  assert.doesNotMatch(JSON.stringify(generation[1].body.messages),/旧版首条消息|旧版备选消息/);
   assert.ok(calls.filter(call=>!generation.includes(call)).every(call=>!JSON.stringify(call.body ?? {}).includes('本轮')));
  },async body=>{
   const context=JSON.parse(body.messages[1].content);
