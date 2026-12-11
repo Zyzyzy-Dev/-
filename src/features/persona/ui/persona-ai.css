@@ -51,6 +51,14 @@
   min-width: 0;
 }
 
+.pcm-persona-api-profile {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: end;
+}
+.pcm-persona-api-profile select { width: 100%; }
+
 .pcm-persona-workbench .pcm-persona-material-check {
   display: inline-flex;
   flex-direction: row-reverse;

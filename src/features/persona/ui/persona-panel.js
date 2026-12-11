@@ -28,6 +28,8 @@ export function createPersonaPanel({host: host, onBack: onBack = () => {}, onClo
   const element = node('main', 'pcm-persona-workbench');
   element.setAttribute('aria-label', '人设工作台');
   let disposed = false, loading = true, saving = false, modalPending = false, task = null, connectionRevision = 0, modelRevision = 0;
+  let refreshingProfiles = false, connectionReady = false, fetchingModels = false;
+  let connectionNeedsAttention = false;
   let personas = [], currentId = null, source = null, originalDescription = '', description = '', name = '新用户人设', locks = [], history = [], revision = 0;
   let personaLabels = new Map(), compareTimer = null, comparedTarget, comparedDraft, compareRows, chosenCompareTarget = false;
   const composingAreas = new Set();
@@ -273,20 +275,25 @@ export function createPersonaPanel({host: host, onBack: onBack = () => {}, onClo
   }
   function paintControls() {
     const busy = loading || saving;
-    for (const control of [ sourceSelect, newButton, refreshButton, editor, referenceSelect, referenceRefresh, reference, referenceMode, compareToggle, compareTarget, instruction, scope, lockButton, undoButton, revertButton, apiProfile, modelInput, fetchModels, modelSelect, timeoutInput, outputInput, urlInput, keyInput ]) control.disabled = busy;
+    for (const control of [ sourceSelect, newButton, refreshButton, editor, referenceSelect, referenceRefresh, reference, referenceMode, compareToggle, compareTarget, instruction, scope, lockButton, undoButton, revertButton, timeoutInput, outputInput ]) control.disabled = busy;
+    apiProfile.disabled = busy || refreshingProfiles || !apiProfile.options.length;
+    refreshProfilesButton.disabled = busy || refreshingProfiles;
+    for (const control of [modelInput, modelSelect, urlInput, keyInput]) control.disabled = busy || !connectionReady;
+    fetchModels.disabled = busy || !connectionReady || fetchingModels;
     undoButton.disabled = busy || !history.length || !!composingAreas.size;
     revertButton.disabled = busy || description === originalDescription;
     lockButton.disabled = busy || selected.end <= selected.start;
     scope.options[1].disabled = selected.end <= selected.start;
     scope.value = selectionMode ? 'selection' : 'all';
     useReference.disabled = busy;
-    generateButton.disabled = busy || !!task || materialPicker.pending;
+    generateButton.disabled = busy || !!task || materialPicker.pending || !connectionReady;
+    chooseApiButton.hidden = !connectionNeedsAttention || connectionSettings.open;
     cancelButton.hidden = !task;
     saveButton.disabled = busy || !!task || !!candidate || !source || description === originalDescription;
     copyButton.disabled = busy || !!task || !!candidate || !description.trim();
     acceptButton.disabled = busy || !!task || !candidateCurrent();
     continueButton.disabled = busy || !!task || !candidate;
-    rerollButton.disabled = continueButton.disabled || materialPicker.pending;
+    rerollButton.disabled = continueButton.disabled || materialPicker.pending || !connectionReady;
     count.textContent = description.length + ' 字' + (description !== originalDescription ? ' · 未保存' : '');
     if (selected.end > selected.start) count.textContent += ' · 已选 ' + (selected.end - selected.start) + ' 字';
     saveButton.textContent = saving ? '正在保存…' : '保存到原人设';
@@ -564,7 +571,7 @@ export function createPersonaPanel({host: host, onBack: onBack = () => {}, onClo
     referenceSelect.title = item ? labelFor(item) : '选择参考人设，或直接在正文里输入';
   }
   async function generate() {
-    if (task || saving || loading || materialPicker.pending) return;
+    if (task || saving || loading || materialPicker.pending || !connectionReady) return;
     const input = captureInput();
     if (!input.instruction?.trim()) throw Error('先写下生成或微调要求，例如身份、性格、语气，以及想保留的细节。');
     if (useReference.checked && !input.references.length) throw Error('请先选择或填写参考人设，或关闭「读取参考人设」。');
@@ -582,7 +589,7 @@ export function createPersonaPanel({host: host, onBack: onBack = () => {}, onClo
     try {
       const result = await host.request('persona-generate', {
         id: token.id,
-        profileId: apiProfile.value,
+        ...selectedConnection(),
         model: modelInput.value.trim() || undefined,
         timeoutMinutes: timeoutMinutes,
         outputTokens: outputTokens,
@@ -929,8 +936,13 @@ export function createPersonaPanel({host: host, onBack: onBack = () => {}, onClo
   materialPicker.element.insertBefore(referenceCheck, referenceModeField);
   const apiRow = node('div', 'pcm-persona-api');
   const apiProfile = node('select');
-  apiProfile.setAttribute('aria-label', 'AI 连接');
+  apiProfile.setAttribute('aria-label', 'API 方案');
   apiProfile.addEventListener('change', () => void refreshConnection());
+  const refreshProfilesButton = button('刷新方案', refreshProfiles);
+  function selectedConnection() {
+    const option = apiProfile.selectedOptions[0];
+    return option.value ? {profileId: option.value, profileVersion: option.dataset.version} : {profileId: ''};
+  }
   const modelInput = node('input');
   modelInput.setAttribute('aria-label', '本次模型');
   modelInput.placeholder = '模型名称，可手动填写';
@@ -941,13 +953,15 @@ export function createPersonaPanel({host: host, onBack: onBack = () => {}, onClo
     if (modelSelect.value) modelInput.value = modelSelect.value;
   });
   const fetchModels = button('拉取模型', async () => {
+    if (!connectionReady || fetchingModels) return;
     const turn = ++modelRevision;
-    fetchModels.disabled = true;
+    fetchingModels = true;
+    paintControls();
     modelSelect.hidden = true;
     connectionHint.textContent = '正在拉取模型…';
     try {
       const models = await host.request('ai-stitch-models', {
-        profileId: apiProfile.value,
+        ...selectedConnection(),
         overrides: overrides()
       });
       if (disposed || turn !== modelRevision) return;
@@ -958,13 +972,19 @@ export function createPersonaPanel({host: host, onBack: onBack = () => {}, onClo
     } catch (error) {
       if (!disposed && turn === modelRevision) connectionHint.textContent = '拉取失败：' + error.message;
     } finally {
-      if (!disposed && turn === modelRevision) fetchModels.disabled = loading || saving;
+      if (!disposed && turn === modelRevision) {
+        fetchingModels = false;
+        paintControls();
+      }
     }
   });
-  apiRow.append(field('AI 连接', apiProfile), field('本次模型', modelInput), fetchModels, modelSelect);
+  const profileRow = node('div', 'pcm-persona-api-profile');
+  profileRow.append(field('API 方案', apiProfile), refreshProfilesButton);
+  apiRow.append(profileRow, field('本次模型', modelInput), fetchModels, modelSelect);
   const connectionHint = node('small', 'pcm-persona-hint');
   const connectionSettings = node('details', 'pcm-persona-connection');
   connectionSettings.append(node('summary', '', 'API 设置'), apiRow, connectionHint);
+  connectionSettings.addEventListener('toggle', paintControls);
   const urlInput = node('input');
   urlInput.setAttribute('aria-label', '本次 API 地址');
   urlInput.placeholder = '留空沿用连接';
@@ -975,7 +995,9 @@ export function createPersonaPanel({host: host, onBack: onBack = () => {}, onClo
   keyInput.placeholder = '留空沿用连接';
   for (const area of [ urlInput, keyInput ]) area.addEventListener('input', () => {
     modelRevision++;
+    fetchingModels = false;
     modelSelect.hidden = true;
+    paintControls();
   });
   const timeoutInput = node('input');
   timeoutInput.type = 'number';
@@ -1002,26 +1024,88 @@ export function createPersonaPanel({host: host, onBack: onBack = () => {}, onClo
       } : {}
     };
   }
-  async function refreshConnection() {
-    const turn = ++connectionRevision;
+  function clearConnection() {
+    connectionReady = false;
+    connectionNeedsAttention = false;
+    fetchingModels = false;
     modelRevision++;
     modelSelect.hidden = true;
     modelSelect.replaceChildren();
     urlInput.value = '';
     keyInput.value = '';
     modelInput.value = '';
+    urlInput.placeholder = keyInput.placeholder = '留空沿用连接';
+    paintControls();
+  }
+  async function refreshConnection() {
+    const turn = ++connectionRevision;
+    clearConnection();
     connectionHint.textContent = '正在读取连接…';
     try {
-      const info = await host.request('ai-stitch-connection', {
-        profileId: apiProfile.value
-      });
+      const info = await host.request('ai-stitch-connection', selectedConnection());
       if (disposed || turn !== connectionRevision) return;
       modelInput.value = info.model || '';
       urlInput.placeholder = info.url || '留空沿用连接';
       keyInput.placeholder = info.maskedSecret || '留空沿用连接';
-      connectionHint.textContent = info.url ? '本次沿用 ' + info.url : '请选择可用连接，也可以填写本次地址和密钥。';
+      connectionReady = true;
+      connectionHint.textContent = info.url ? '本次使用 ' + info.url : '将使用所选连接生成。';
     } catch (error) {
-      if (!disposed && turn === connectionRevision) connectionHint.textContent = '连接读取失败：' + error.message;
+      if (!disposed && turn === connectionRevision) {
+        connectionNeedsAttention = true;
+        connectionHint.textContent = '连接读取失败：' + error.message;
+      }
+    } finally {
+      if (!disposed && turn === connectionRevision) paintControls();
+    }
+  }
+  async function refreshProfiles() {
+    if (refreshingProfiles) return;
+    const previousId = apiProfile.value;
+    refreshingProfiles = true;
+    connectionRevision++;
+    clearConnection();
+    connectionHint.textContent = '正在读取 API 管理中的方案…';
+    try {
+      const {profiles, folders} = await host.request('persona-api-profiles');
+      if (disposed) return;
+      const remaining = new Map(profiles.map(profile => [profile.id, profile]));
+      const options = document.createDocumentFragment();
+      options.append(new Option('酒馆当前连接', ''));
+      const appendGroup = (name, ids) => {
+        const group = document.createElement('optgroup');
+        group.label = name;
+        for (const id of ids) {
+          const profile = remaining.get(id);
+          if (!profile) continue;
+          const option = new Option(profile.name, id);
+          option.dataset.version = profile.version;
+          group.append(option);
+          remaining.delete(id);
+        }
+        if (group.childElementCount) options.append(group);
+      };
+      for (const folder of folders) appendGroup(folder.name, folder.items);
+      appendGroup('API 管理 · 未分组', remaining.keys());
+      apiProfile.replaceChildren(options);
+      apiProfile.value = previousId;
+      if (apiProfile.selectedIndex < 0) {
+        const missing = new Option('原方案已删除，请重新选择', previousId);
+        missing.disabled = true;
+        apiProfile.prepend(missing);
+        missing.selected = true;
+        connectionNeedsAttention = true;
+        connectionHint.textContent = '原方案已从 API 管理中删除，请选择其他方案。';
+        return;
+      }
+      void refreshConnection();
+    } catch (error) {
+      if (!disposed) {
+        connectionNeedsAttention = true;
+        connectionHint.textContent = '读取 API 方案失败，请点「刷新方案」重试。' + error.message;
+      }
+    } finally {
+      refreshingProfiles = false;
+      if (!disposed) paintControls();
     }
   }
   const scope = node('select');
@@ -1045,7 +1129,11 @@ export function createPersonaPanel({host: host, onBack: onBack = () => {}, onClo
   }));
   const generateButton = button('生成', generate, 'pcm-primary'), cancelButton = button('取消生成', () => cancelGeneration());
   const generateActions = node('div', 'pcm-persona-actions');
-  generateActions.append(promptActions, generateButton, cancelButton);
+  const chooseApiButton = button('检查 API 方案', () => {
+    connectionSettings.open = true;
+    (apiProfile.disabled ? refreshProfilesButton : apiProfile).focus();
+  });
+  generateActions.append(promptActions, chooseApiButton, generateButton, cancelButton);
   const aiLayout = node('div', 'pcm-persona-ai-layout');
   const aiSettings = node('div', 'pcm-persona-ai-settings');
   const aiResults = node('div', 'pcm-persona-ai-results');
@@ -1124,13 +1212,7 @@ export function createPersonaPanel({host: host, onBack: onBack = () => {}, onClo
   void refreshPersonas({
     initial: true
   });
-  void host.request('ai-stitch-connections').then(items => {
-    if (disposed) return;
-    apiProfile.replaceChildren(...items.map(item => new Option(item.name, item.id)));
-    return refreshConnection();
-  }).catch(error => {
-    if (!disposed) connectionHint.textContent = 'AI 连接读取失败：' + error.message;
-  });
+  void refreshProfiles();
   return {
     element: element,
     requestClose: requestClose,
