@@ -1,7 +1,7 @@
 // 宿主原生列表分组适配：保留原生条目与事件，柏宝箱启用时让出列表所有权。
 import { clone } from '../shared/clone.js';
 import { groupModel, memberGroup, changeGroups, installGroupGate, UNGROUPED } from '../features/preset/native-groups.js';
-import { captureNativeGroupLayout, nativeGroupLayoutIntact } from './native-group-layout.js';
+import { captureNativeGroupLayout, nativeGroupLayoutIntact, updatePresetGroupParts } from './native-group-layout.js';
 import { readNativePresetEntries } from './native-preset-entries.js';
 import { createNativePromptToggle } from './native-prompt-toggle.js';
 
@@ -252,7 +252,7 @@ export function installNativeGroups(env) {
     function clean(list) {
         list.querySelectorAll('[data-pcm-ng]').forEach(el => el.remove());
         list.querySelectorAll('.pcm-ng-hidden,.pcm-ng-off').forEach(el => el.classList.remove('pcm-ng-hidden', 'pcm-ng-off'));
-        list.classList.remove(ROOT);
+        list.classList.remove(ROOT, 'pcm-ng-reserve-handle');
     }
     function updateMember(view, id, enabled) {
         const member = view.byId.get(id);
@@ -363,7 +363,10 @@ export function installNativeGroups(env) {
             toolbar.querySelector('.pcm-ng-recovery')?.remove();
             return;
         }
+        const reserveHandle = kind === 'preset' && Boolean(globalThis.__baiBaiToolkitExtensionInstalled)
+            && settings.baiBaiToolkit?.presetDragOptimizationEnabled === true;
         const updateControls = () => {
+            if (kind === 'preset') list.classList.toggle('pcm-ng-reserve-handle', reserveHandle);
             for (const control of [...toolbar.querySelectorAll('button,input'), ...list.querySelectorAll('[data-pcm-ng] button,[data-pcm-ng] input,[data-pcm-ng="assign"]')]) {
                 const disabled = busy || (Boolean(fast) && !(kind === 'preset' && control.hasAttribute('data-pcm-fast')));
                 if (control.disabled !== disabled) control.disabled = disabled;
@@ -371,7 +374,8 @@ export function installNativeGroups(env) {
         };
         // 保存忙碌状态只更新控件，不能因保存开始／结束重建相同的分组显示。
         const signature = kind === 'preset'
-            ? JSON.stringify([context.key, context.value, context.entries.map(e => [e.id, e.name])]) : toolbarSignature;
+            ? JSON.stringify([context.key, context.value?.prompts, context.entries.map(e => [e.id, e.name]),
+                Array.isArray(context.value?.groups) && context.value.groups.map(g => [g?.id, g?.name])]) : toolbarSignature;
         const rows = [...list.children].filter(el => kind === 'preset' ? el.hasAttribute('data-pm-identifier') : el.classList.contains('regex-script-label'));
         const old = signatures.get(list);
         const unchanged = old?.toolbar === toolbar && old.signature === signature && old.rows.length === rows.length && old.rows.every((r, i) => r === rows[i]);
@@ -379,6 +383,15 @@ export function installNativeGroups(env) {
         if (unchanged) {
             if (old.suspended || nativeGroupLayoutIntact(list, old.layout)) {
                 if (kind === 'preset' && !old.suspended) {
+                    if (JSON.stringify(context.value) !== JSON.stringify(old.context.value)) {
+                        let changed = false;
+                        for (const group of groupModel(context.value, kind).groups) {
+                            if (updatePresetGroupParts(old.parts.get(group.id), group)) changed = true;
+                        }
+                        // 复用的按钮闭包需要最新快照，以便校验下次操作及保存失败后的回滚。
+                        old.context.value = context.value;
+                        if (changed) old.layout = captureNativeGroupLayout(list, rows);
+                    }
                     for (const entry of context.entries) updateMember(old, entry.id, entry.enabled);
                 }
                 updateControls(); return;
@@ -398,9 +411,10 @@ export function installNativeGroups(env) {
         toolbar.querySelector('.pcm-ng-recovery')?.remove();
         // 仅在完整绘制成功后提交缓存，异常不能把半成品标为已完成。
         signatures.delete(list); clean(list);
-        const byId = new Map(), totals = new Map();
-        const remember = () => signatures.set(list, { signature, rows, toolbar, repairs, byId, totals, layout: captureNativeGroupLayout(list, rows) });
+        const byId = new Map(), totals = new Map(), parts = new Map();
+        const remember = () => signatures.set(list, { signature, rows, toolbar, repairs, byId, totals, parts, context, layout: captureNativeGroupLayout(list, rows) });
         const model = groupModel(context.value, kind);
+        if (kind === 'preset') for (const g of model.groups) parts.set(g.id, { headers: [], rows: [] });
         list.classList.add(ROOT);
         if (kind === 'preset' && !model.groups.length) { remember(); updateControls(); return; }
         const groups = new Map(model.groups.map(g => [g.id, g])), displayed = new Set(); let last = null;
@@ -429,11 +443,8 @@ export function installNativeGroups(env) {
             title.append(label);
             title.dataset.pcmFast = '';title.classList.add('pcm-ng-title');header.append(collapse,title);
             const checked = kind === 'preset' ? g.enabled !== false : count.total > 0 && count.enabled === count.total;
-            if (kind === 'preset' && !checked) {
-                header.classList.add('pcm-ng-group-off');
-                header.append(node('small', 'pcm-ng-off-label', '已关闭'));
-            }
-            const check = button('', kind === 'preset' ? '组总开关（保留成员自身开关）' : '批量切换组内正则（不改变原生授权）', () => act(context, { type: 'toggle', groupId, enabled: !checked }));
+            const check = button('', kind === 'preset' ? '组总开关（保留成员自身开关）' : '批量切换组内正则（不改变原生授权）', () => act(context, { type: 'toggle', groupId, enabled: check.getAttribute('aria-checked') !== 'true' }));
+            if (kind === 'preset') parts.get(groupId).headers.push({ header, collapse, title, check });
             check.dataset.pcmFast = '';check.classList.add('pcm-ng-switch'); check.setAttribute('role', 'switch'); check.setAttribute('aria-checked', String(checked)); check.setAttribute('aria-label', check.title);
             check.classList.toggle('pcm-ng-mixed', kind === 'regex' && count.enabled > 0 && count.enabled < count.total);
             const track = node('span', 'pcm-ng-track'); track.append(node('span', 'pcm-ng-knob')); check.append(track); header.append(check);
@@ -451,7 +462,8 @@ export function installNativeGroups(env) {
             const { entry, groupId } = member, group = groups.get(groupId);
             if (groupId !== last && (group || (kind !== 'preset' && model.groups.length))) { row.before(makeHeader(groupId, displayed.has(groupId))); displayed.add(groupId); }
             last = groupId;
-            row.classList.toggle('pcm-ng-hidden', Boolean(group?.collapsed)); row.classList.toggle('pcm-ng-off', kind === 'preset' && group?.enabled === false);
+            if (kind === 'preset') parts.get(groupId)?.rows.push(row);
+            else row.classList.toggle('pcm-ng-hidden', Boolean(group?.collapsed));
             if (model.groups.length && kind !== 'preset') {
                 const select = node('select', 'pcm-ng-select'); select.dataset.pcmNg = 'assign'; select.title = `调整“${entry.name}”所属分组`;
                 select.setAttribute('aria-label', select.title); select.append(new Option('未分组', UNGROUPED));
@@ -466,6 +478,7 @@ export function installNativeGroups(env) {
             }
         }
         for (const g of model.groups) if (!displayed.has(g.id)) list.append(makeHeader(g.id));
+        if (kind === 'preset') for (const g of model.groups) updatePresetGroupParts(parts.get(g.id), g);
         remember(); updateControls();
     }
     function refresh() {

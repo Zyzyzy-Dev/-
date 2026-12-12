@@ -40,4 +40,5 @@
 .pcm-native-groups>.pcm-ng-header.pcm-ng-group-off{background:transparent}
 .pcm-ng-header.pcm-ng-group-off :is(.pcm-ng-title,.pcm-ng-chevron){opacity:.58}
 .pcm-ng-header.pcm-ng-group-off .pcm-ng-count{opacity:1}
-.pcm-ng-off-label{font-size:11px;white-space:nowrap;opacity:.85;margin-inline:3px}
+/* 柏宝箱快速刷新后会晚一帧初始化拖拽，提前保留 ST 1.18 手柄占用的内边距，避免长标题短暂换行。 */
+#completion_prompt_manager #completion_prompt_manager_list.pcm-native-groups.pcm-ng-reserve-handle:not(.bai-bai-toolkit-preset-drag-ready)>.completion_prompt_manager_prompt:has(>.drag-handle:not(.ui-sortable-handle)){padding-left:20px}
