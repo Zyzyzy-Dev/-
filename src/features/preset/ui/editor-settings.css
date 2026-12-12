@@ -1,4 +1,7 @@
-/* 预设编辑设置：沿用现有主题，用滑动开关及高亮入口按钮组织为三个紧凑分区。 */
+/* 预设编辑设置与可选条目用量：沿用当前主题，数字宽度稳定，避免异步更新挤动开关。 */
+.pcm-entry-tokens,.pcm-detail-tokens{display:inline-block;font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap;opacity:.8}
+.pcm-entry-tokens{flex:0 0 auto;min-width:5ch;text-align:right}
+.pcm-detail-tokens{margin-inline-start:8px}
 .pcm-editor-settings{width:min(520px,calc(100vw - 24px));max-width:calc(100vw - 24px);max-height:calc(100dvh - 24px);border-radius:16px}
 .pcm-editor-settings .pcm-modal-box{box-sizing:border-box;width:100%;max-height:calc(100dvh - 24px);overflow:auto;border-radius:16px;gap:14px}
 .pcm-editor-settings header{display:flex;align-items:center;justify-content:space-between;gap:12px}

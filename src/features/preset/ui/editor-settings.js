@@ -7,6 +7,10 @@ export function openEditorSettings({parent,host,onPreferences}) {
   const modal=doc.createElement('dialog');modal.className='pcm-modal pcm-editor-settings';modal.setAttribute('aria-label','预设编辑设置');
   modal.innerHTML=`<div class="pcm-modal-box"><header><h2>预设编辑设置</h2><button type="button" class="menu_button" data-settings-close aria-label="关闭设置">×</button></header>
     <div class="pcm-editor-settings-options">
+      <div class="pcm-editor-setting">
+        <div class="pcm-editor-setting-row"><span id="pcm-tokens-label">显示条目 Token 数</span><button type="button" class="pcm-setting-switch" role="switch" aria-checked="false" aria-labelledby="pcm-tokens-label" aria-describedby="pcm-tokens-description" data-editor-preference="showEntryTokens"><span></span></button></div>
+        <small id="pcm-tokens-description">由当前酒馆分词器统计可见条目的角色与正文，含未提交的草稿（标 *）。不展开宏，不调用模型生成。</small>
+      </div>
       <div class="pcm-editor-setting"><div class="pcm-editor-setting-row"><span id="pcm-collapse-setting-label">导入预设时，预设分组默认折叠</span><button type="button" class="pcm-setting-switch" role="switch" aria-checked="false" aria-labelledby="pcm-collapse-setting-label" data-editor-preference="collapseGroups"><span></span></button></div></div>
       <div class="pcm-editor-setting"><div class="pcm-editor-setting-row"><span id="pcm-overwrite-setting-label">同 ID／同名覆盖</span><button type="button" class="pcm-setting-switch" role="switch" aria-checked="true" aria-labelledby="pcm-overwrite-setting-label" aria-describedby="pcm-overwrite-setting-description" data-editor-preference="overwriteSameIdOnDrop"><span></span></button></div><small id="pcm-overwrite-setting-description">跨预设拖入条目：开启时覆盖可靠同 ID 或两侧唯一且完全同名的条目；关闭时，遇到同 ID／同名创建编号副本。匹配有歧义时始终保留原条目。</small></div>
       <div class="pcm-editor-setting"><div>开启预设编辑快捷入口：</div><div class="pcm-editor-shortcuts"><button type="button" class="pcm-api-entry-toggle" aria-pressed="false" data-editor-preference="floating">悬浮球</button><button type="button" class="pcm-api-entry-toggle" aria-pressed="false" data-editor-preference="quickReply">快速回复</button></div></div>
