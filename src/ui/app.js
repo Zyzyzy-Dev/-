@@ -150,7 +150,7 @@ function setEditorPreferences(value){
   }
 }
 function resetImportedGroups(side){initializeImportedGroups(state.groupCollapsed,side,state[side],editorPreferences.collapseGroups);}
-function showEditorSettings(){openEditorSettings({parent:shell(),host,onPreferences:setEditorPreferences});}
+function showEditorSettings(){openEditorSettings({parent:shell(),host,onPreferences:setEditorPreferences,initial:editorPreferences});}
 import { createSnapshotPanel } from '../features/snapshot/ui/snapshot-panel.js';
 import { createPersonaPanel } from '../features/persona/ui/persona-panel.js';
 import { createApiPanel } from '../features/api/ui/api-panel.js';
@@ -597,13 +597,17 @@ function refreshDraftIndicators(side,id){
   for(const [key,row] of state.cache.rows[side]){if(id&&id!==key)continue;const prompt=byId(side).get(key),warning=row.querySelector('.pcm-draft-warning');if(warning)warning.hidden=!prompt||!showsDraftWarning(side,prompt);row._k='';}
 }
 function rememberInlineDraft(prompt,form,side){
+  const previous=inlineDrafts.get(prompt);
   const draft=Object.fromEntries(new FormData(form));
   if(isPendingPromptDraft(prompt,draft))inlineDrafts.set(prompt,draft);else inlineDrafts.delete(prompt);
   refreshDraftIndicators(side,prompt.identifier);
   if(entryTokens){
     const saved=inlineDrafts.get(prompt);
+    if((previous?.content??prompt.content)===(saved?.content??prompt.content)
+      &&(previous?.role??prompt.role)===(saved?.role??prompt.role))return;
     entryTokens.bind(form.querySelector('.pcm-detail-tokens'),prompt,saved,true);
     entryTokens.bind(state.cache.rows[side].get(prompt.identifier)?.querySelector('.pcm-entry-tokens'),prompt,saved,true);
+    refreshTokenTotal(side,true);
   }
 }
 // 双栏迁移入口与分组操作；沿用当前草稿，既有条目对象保持以保护WeakMap表单草稿。
@@ -652,13 +656,23 @@ function togglePresetGroupPower(side,groupId){
   preset.extensions=next.extensions;state.dirty[side]=true;renderList(side);
  }catch(error){pcmToastr.error(error.message);}
 }
+function refreshTokenTotal(side,editing=false,label=document.querySelector('[data-summary="'+side+'"] .pcm-summary-text')){
+  if(!label)return false;
+  const preset=entryTokens&&(!singleSide||singleSide===side)&&(!tempLibrarySide||tempLibrarySide===side)&&state[side];
+  label.classList.toggle('pcm-token-total',!!preset);
+  label.toggleAttribute('data-dirty',!!preset&&state.dirty[side]);
+  entryTokens?.summarize(label,preset,inlineDrafts,editing);
+  if(!preset)label.removeAttribute('title');
+  return !!preset;
+}
 function setSummaryText(summary,text,side){
   let label=summary.querySelector('.pcm-summary-text');if(!label){label=el('span','pcm-summary-text');summary.replaceChildren(label);}
-  label.textContent=text;let check=summary.querySelector('[data-action=check-preset]');
+  if(!refreshTokenTotal(side,false,label))label.textContent=text;
+  let check=summary.querySelector('[data-action=check-preset]');
   if(!check){check=btn('检查','check-preset','pcm-check-launch',side);check.setAttribute('aria-label','结构检查');check.title='检查当前侧启用预设的标签、宏与符号';summary.append(check);}
   check.disabled=!state[side];
   let warning=summary.querySelector('[data-action=toggle-draft-markers]');if(!warning){warning=btn('','toggle-draft-markers','pcm-draft-toggle',side);warning.innerHTML=DRAFT_WARNING_SVG;warning.setAttribute('aria-label','显示条目未保存标记');warning.title='显示尚未在条目内保存的编辑；不表示结构错误';summary.insertBefore(warning,check);}
-  if(side==='old'){let migrate=summary.querySelector('[data-action=migrate-added]');if(!migrate){migrate=btn('一键迁移','migrate-added','pcm-migration-launch');migrate.title='迁移新增条目到新版';summary.insertBefore(migrate,warning);}migrate.hidden=!!(singleSide||tempLibrarySide);migrate.disabled=!state.old||!state.new;}
+  if(side==='old'){let migrate=summary.querySelector('[data-action=migrate-added]');if(!migrate){migrate=btn('迁移','migrate-added','pcm-migration-launch');migrate.prepend(el('span','pcm-summary-extra','一键'));migrate.setAttribute('aria-label','一键迁移');migrate.title='迁移新增条目到新版';summary.insertBefore(migrate,warning);}migrate.hidden=!!(singleSide||tempLibrarySide);migrate.disabled=!state.old||!state.new;}
   let library=summary.querySelector('[data-action=toggle-temp-library]');
   if(!library){library=btn('临时库','toggle-temp-library','pcm-library-launch',side);library.title='打开临时库，拖入这一侧预设';summary.insertBefore(library,warning);}
   library.textContent='临时库'+(tempLibrarySession.items.size?' ('+tempLibrarySession.items.size+')':'');library.disabled=!state[side];library.setAttribute('aria-pressed',String(tempLibrarySide===side));
@@ -1325,7 +1339,8 @@ function renderMultiDelete(side){
  const summary=document.querySelector('[data-summary="'+side+'"]');if(!summary)return;
  summary.querySelector('.pcm-multi-actions')?.remove();
  const count=state[side]?.prompts.filter(p=>state.multiSelect.selected[side].has(p.identifier)).length||0;
- if(state.multiSelect.enabled&&count){const clear=btn('清空','clear-selected','pcm-multi-clear',side);clear.title='清空本侧全部选择（含筛选隐藏条目），不删除条目';const actions=el('span','pcm-multi-actions');actions.append(clear);const action=btn('删除已选','delete-selected','pcm-multi-delete',side);action.title='删除已选 '+count+' 个条目（可整批撤回）';actions.append(action);summary.append(actions);}
+ summary.classList.toggle('pcm-summary-selected',!!(state.multiSelect.enabled&&count));
+ if(state.multiSelect.enabled&&count){const clear=btn('清空','clear-selected','pcm-multi-clear',side);clear.title='清空本侧全部选择（含筛选隐藏条目），不删除条目';const actions=el('span','pcm-multi-actions');actions.append(clear);const action=btn('删除','delete-selected','pcm-multi-delete',side);action.append(el('span','pcm-summary-extra','已选'));action.setAttribute('aria-label','删除已选');action.title='删除已选 '+count+' 个条目（可整批撤回）';actions.append(action);summary.append(actions);}
 }
 async function deleteSelectedPrompts(side){
  const preset=state[side];if(!preset||!state.multiSelect.enabled)return;
@@ -1601,6 +1616,7 @@ async function startApplication(){
   host.on('preset-tokenizer-changed',()=>{
     if(!entryTokens)return;
     startEntryTokens();
+    refreshTokenTotal('old');refreshTokenTotal('new');
     for(const cell of document.querySelectorAll('.pcm-entry-tokens,.pcm-detail-tokens')){
       const data=cell.closest('.pcm-row,.pcm-inline-form')?.dataset;
       const prompt=data&&byId(data.dragSide||data.side)?.get(data.dragId||data.id);
