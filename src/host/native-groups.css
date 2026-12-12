@@ -37,3 +37,7 @@
 .pcm-ng-switch.pcm-ng-mixed .pcm-ng-knob{left:5px}
 .pcm-ng-header .pcm-ng-button:focus-visible{outline:2px solid currentColor;outline-offset:1px}
 .pcm-ng-header .pcm-ng-button:disabled{opacity:.45;cursor:wait}
+.pcm-native-groups>.pcm-ng-header.pcm-ng-group-off{background:transparent}
+.pcm-ng-header.pcm-ng-group-off :is(.pcm-ng-title,.pcm-ng-chevron){opacity:.58}
+.pcm-ng-header.pcm-ng-group-off .pcm-ng-count{opacity:1}
+.pcm-ng-off-label{font-size:11px;white-space:nowrap;opacity:.85;margin-inline:3px}
