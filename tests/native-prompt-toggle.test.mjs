@@ -31,6 +31,33 @@ function fixture(t) {
     return { pm, entry, cell, total, counts, row, list, state, script, calls, click: () => toggle(event), tick };
 }
 
+test('TT 的请求预览按钮和尾部换行保留在原位，开关只改相邻的总数', async t => {
+    const f = fixture(t);
+    const preview = Object.freeze({ classList: { contains: name => name === 'tt-request-preview-button' }, previousSibling: f.total });
+    const trailing = Object.freeze({ nodeType: 3, nodeValue: '\n    ' });
+    f.list.parentElement.querySelector = () => ({ lastElementChild: preview, lastChild: trailing });
+    f.click(); await f.tick();
+    assert.equal(f.calls.stopped, 1);
+    assert.equal(f.total.nodeValue, ' 112 ');
+    assert.equal(f.cell.dataset.pmTokens, '12');
+    f.click(); await f.tick();
+    assert.equal(f.total.nodeValue, ' 100 ');
+    assert.deepEqual(f.calls.renders, []);
+    assert.deepEqual(f.calls.errors, []);
+});
+
+test('未知按钮或预览按钮前缺少独立数字时不接管宿主开关', async t => {
+    const f = fixture(t);
+    const tail = { classList: { contains: () => false }, previousSibling: f.total };
+    f.list.parentElement.querySelector = () => ({ lastElementChild: tail, lastChild: { nodeType: 3, nodeValue: '\n' } });
+    f.click();
+    tail.classList.contains = () => true;
+    tail.previousSibling = { nodeType: 3, nodeValue: '100 / 500' };
+    f.click(); await f.tick();
+    assert.equal(f.calls.stopped + f.calls.runs + f.calls.saved, 0);
+    assert.equal(f.entry.enabled, false);
+});
+
 test('连点只合并试算，切换和保存各自执行一次，保留原生数字节点', async t => {
     const f = fixture(t);
     f.click(); f.click(); f.click();

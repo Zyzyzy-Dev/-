@@ -252,7 +252,7 @@ export function installNativeGroups(env) {
     function clean(list) {
         list.querySelectorAll('[data-pcm-ng]').forEach(el => el.remove());
         list.querySelectorAll('.pcm-ng-hidden,.pcm-ng-off').forEach(el => el.classList.remove('pcm-ng-hidden', 'pcm-ng-off'));
-        list.classList.remove(ROOT, 'pcm-ng-reserve-handle');
+        list.classList.remove(ROOT, 'pcm-ng-reserve-handle', 'pcm-ng-tt-handle');
     }
     function updateMember(view, id, enabled) {
         const member = view.byId.get(id);
@@ -366,7 +366,11 @@ export function installNativeGroups(env) {
         const reserveHandle = kind === 'preset' && Boolean(globalThis.__baiBaiToolkitExtensionInstalled)
             && settings.baiBaiToolkit?.presetDragOptimizationEnabled === true;
         const updateControls = () => {
-            if (kind === 'preset') list.classList.toggle('pcm-ng-reserve-handle', reserveHandle);
+            if (kind === 'preset') {
+                const tt = Boolean(globalThis.__TAURITAVERN__);
+                list.classList.toggle('pcm-ng-reserve-handle', reserveHandle && !tt);
+                list.classList.toggle('pcm-ng-tt-handle', reserveHandle && tt);
+            }
             for (const control of [...toolbar.querySelectorAll('button,input'), ...list.querySelectorAll('[data-pcm-ng] button,[data-pcm-ng] input,[data-pcm-ng="assign"]')]) {
                 const disabled = busy || (Boolean(fast) && !(kind === 'preset' && control.hasAttribute('data-pcm-fast')));
                 if (control.disabled !== disabled) control.disabled = disabled;

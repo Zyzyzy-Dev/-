@@ -1,6 +1,9 @@
 // 盒子持有原生预设列表时，就地切换条目并合并酒馆的上下文试算。
 function totalNode(list) {
-    const text = list.parentElement?.querySelector('.completion_prompt_manager_header > div:last-child')?.lastChild;
+    const container = list.parentElement?.querySelector('.completion_prompt_manager_header > div:last-child');
+    // TT 在数字后插入请求预览按钮。只改相邻数字，保留原按钮、事件和翻译标签。
+    const tail = container?.lastElementChild;
+    const text = tail?.classList.contains('tt-request-preview-button') ? tail.previousSibling : container?.lastChild;
     return text?.nodeType === 3 && /^\s*\d+\s*$/.test(text.nodeValue) ? text : null;
 }
 
