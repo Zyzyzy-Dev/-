@@ -1,8 +1,8 @@
 // 独立请求和只新建保存边界；模拟 I/O，断言实际适配器的行为。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyStitchOverrides, buildIndependentRequest, createOnlyStore } from '../src/host/ai-stitch-transport.js';
-import {registerCreatedPreset} from '../src/host/ai-stitch-transport.js';
+import { applyStitchOverrides, buildIndependentRequest } from '../src/host/ai-stitch-transport.js';
+import {createOnlyStore, registerCreatedPreset} from '../src/host/preset-create.js';
 test('新建缓存注册后可按原生名称索引读取，原项目不变',()=>{const original={prompts:[]},fresh={prompts:[{content:'新'}]},presets=[original],names={'主':0};registerCreatedPreset(presets,names,'新',fresh);assert.equal(names['新'],1);assert.deepEqual(presets[1],fresh);assert.equal(presets[0],original);});
 test('写入前冲突有可安全修改名称的错误类型',async()=>{const store=createOnlyStore({read:async()=>[['same',{}]],write:()=>assert.fail(),sync:()=>{}});await assert.rejects(store.create({id:'j',name:'same',originalName:'main',preset:{}}),{name:'StitchNotWritten'});});
 test('独立方案使用指定 secret_id，消息不继承聊天，配置不变', () => {
