@@ -19,14 +19,17 @@ function nameError(message) {
   return Object.assign(new Error(message), {name:'PresetNameError'});
 }
 
-async function verifyCreatedPreset({read,sync},job) {
+async function verifyCreatedPreset({read,sync,tauri},job) {
   let entries;
   try{entries=await read(job.name);}catch(error){throw Error('保存状态待核验：读取预设列表失败（'+(error.message||error.name||'未知读取错误')+'）；请只读复查。');}
   const entry=entries.find(([name])=>name===job.name);
   if(!entry)throw Object.assign(Error('保存状态待核验：磁盘列表尚未找到新预设'+(job.writeError?'；写入请求报告：'+job.writeError:'')+'。请只读复查，勿换名称重复保存。'),{name:'PresetMissing'});
-  if(libraryFingerprint(entry[1])!==libraryFingerprint(job.preset))throw Object.assign(Error('保存状态待核验：已找到新预设，但读回内容与提交内容不一致；未覆盖文件。'),{name:'PresetMismatch'});
+  // TT 会把保存名写入预设顶层。仅当实际名称等于用户确认的名称时，按此转换核对，其余字段严格比较。
+  const expected=tauri && entry[1]?.name===job.name ? {...job.preset,name:job.name} : job.preset;
+  if(libraryFingerprint(entry[1])!==libraryFingerprint(expected))throw Object.assign(Error('保存状态待核验：已找到新预设，但读回内容与提交内容不一致；未覆盖文件。'),{name:'PresetMismatch'});
   try{await sync(job.name,clone(entry[1]));}catch(error){throw Error('新预设已写入且内容核验通过，但同步原生列表失败（'+(error.message||error.name||'未知同步错误')+'）；只读复查可重试同步，不会再次写入。');}
 
+  job.result=expected;
   return {name:job.name,preset:clone(entry[1])};
 }
 
@@ -42,22 +45,21 @@ export function createOnlyStore(io) {
  const jobs=new Map();let tail=Promise.resolve();
  async function verify(id) {
   const job=jobs.get(id);if(!job)throw Error('没有待核验保存');
-  const result=await verifyCreatedPreset(io,job);
-  job.result=true;return result;
+  return verifyCreatedPreset(io,job);
  }
  async function run(args) {
-  const existing=jobs.get(args.id);if(existing){if(existing.name!==args.name||!equalValues(existing.preset,args.preset))throw Error('保存事务已固定，必须先核验原事务');return existing.result?{name:existing.name,preset:clone(existing.preset)}:verify(args.id);}
+  const existing=jobs.get(args.id);if(existing){if(existing.name!==args.name||!equalValues(existing.preset,args.preset))throw Error('保存事务已固定，必须先核验原事务');return existing.result?{name:existing.name,preset:clone(existing.result)}:verify(args.id);}
   try{const disk=await io.read();validateNewName(args.name,args.originalName,disk.map(([n])=>n));}catch(error){error.name='StitchNotWritten';throw error;}
   const job={name:args.name,preset:clone(args.preset)};
   jobs.set(args.id,job);
-  const result=await writeNewPreset(io,job);
-  job.result=true;return result;
+  return writeNewPreset(io,job);
  }
  return {create(args){const next=tail.then(()=>run(args));tail=next.catch(()=>{});return next;},verify};
 }
 
 export function presetCreateIO(manager,post) {
   return {
+    tauri:Boolean(globalThis.__TAURITAVERN__),
     async read(target) {
       const data=await post('/api/settings/get',{});
       const names=data?.openai_setting_names,values=data?.openai_settings;

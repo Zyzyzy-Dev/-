@@ -53,6 +53,36 @@ test('写入回执丢失时核对磁盘，不再写一次。复查时不修改�
   assert.equal(syncs.length,1);assert.equal(writes.length,1);
 });
 
+test('TT 将文件名写入顶层 name，既要核验该名称，也要把实际结果同步到列表',async()=>{
+  for(const extra of [{},{name:''},{name:'导入时的旧名'}]){
+    const {io,entries,syncs,writes}=fixture(),input={name:'另存名',preset:{...file(),...extra}};
+    const before=structuredClone(input);
+    io.tauri=true;
+    const write=io.write;
+    io.write=(name,preset)=>write(name,{...preset,name});
+    const expected={name:input.name,preset:{...input.preset,name:input.name}};
+    assert.deepEqual(await saveImportedPreset(io,input),expected);
+    assert.deepEqual(await saveImportedPreset(io,input,true),expected);
+    assert.deepEqual(entries.get(input.name),expected.preset);
+    assert.deepEqual(syncs,[expected,expected]);assert.equal(writes.length,1);
+    assert.deepEqual(input,before);
+  }
+});
+
+test('普通酒馆不忽略新增 name，TT 也不放过错名、条目差异或扩展差异',async()=>{
+  for(const scenario of ['ordinary','wrong','entry','extra','text']){
+    const {io,entries,syncs}=fixture(),input={name:'新名',preset:file()};
+    io.tauri=scenario!=='ordinary';
+    const stored={...file(),name:scenario==='wrong'?'别的预设':'新名'};
+    if(scenario==='entry')stored.prompts[0].name='新名';
+    if(scenario==='extra')stored.extensions.other.preserve=false;
+    if(scenario==='text')stored.prompts[0].content='另一份';
+    entries.set(input.name,stored);
+    await assert.rejects(saveImportedPreset(io,input,true),{name:'PresetMismatch'});
+    assert.equal(syncs.length,0);
+  }
+});
+
 test('保存后读回暂不可用，只读复查成功时注册一次',async()=>{
   const {io,writes,syncs}=fixture(),input={name:'复查稿',preset:file()};
   const read=io.read;

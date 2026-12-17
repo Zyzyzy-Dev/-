@@ -68,3 +68,12 @@ test('新建成功后只保留一份预设副本，重复提交与核验返回�
  const again=await store.create({id:'j',name:'n',originalName:'m',preset});assert.deepEqual(again,first);assert.notEqual(again.preset,first.preset);
  assert.deepEqual(await store.verify('j'),first);
 });
+test('TT 缝合保存后重复提交保留核验过的命名，不再次写盘',async()=>{
+ const input={id:'task',name:'新方案',originalName:'主预设',preset:{name:'主预设',prompts:[]}};
+ let disk=[],writes=0;
+ const store=createOnlyStore({tauri:true,read:async()=>disk,write:async(n,p)=>{writes++;disk=[[n,{...p,name:n}]];},sync:()=>{}});
+ const result=await store.create(input);
+ assert.equal(result.preset.name,'新方案');assert.equal(input.preset.name,'主预设');
+ assert.deepEqual(await store.create(input),result);assert.deepEqual(await store.verify(input.id),result);
+ assert.equal(writes,1);
+});
