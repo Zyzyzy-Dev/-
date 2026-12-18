@@ -214,10 +214,55 @@ export function createWorldbookWorkbench({host,session=createWorkbenchSession(),
     const pickPosition=button('插入指定位置',()=>{const chosen=selectedEntries();pendingPresetInsert={side,book:original,entries:chosen};dialog.close();renderInsertPending();});
     options.append(button('插入末尾',()=>insertNow({placement:'end'})),button('插入最前',()=>insertNow({placement:'start'})),pickPosition);
     body.append(controls,node('p','pcm-wb-hint','保留名称、正文、开关和可转换的位置配置。虚拟占位条目不参与转换；插入后默认常驻。'),search,all,total,list,options);
-    const shown=()=>entries.filter(e=>[e.name,e.content].join('\n').toLowerCase().includes(search.value.trim().toLowerCase()));
-    function renderEntries(){list.replaceChildren();const visible=shown();for(const item of visible){const label=node('label','pcm-wb-preset-entry'),input=node('input','pcm-wb-checkbox');input.type='checkbox';input.checked=selected.has(item.id);input.setAttribute('aria-label','转换 '+item.name);input.addEventListener('change',()=>{input.checked?selected.add(item.id):selected.delete(item.id);saveConversion();renderEntries();});const preview=node('details');preview.append(node('summary','',item.name+(item.enabled?'':' · 已关闭')),node('pre','',item.content));label.append(input,preview);list.append(label);}const count=visible.filter(e=>selected.has(e.id)).length;all.checked=visible.length>0&&count===visible.length;all.indeterminate=count>0&&count<visible.length;total.textContent=selected.size+' 已选 / '+visible.length+' 条';}
-    function saveConversion(){conversion.entries=entries.map(item=>({...item}));conversion.selected=[...selected];} function loadPreset(data,source=''){entries=presetWorkbenchEntries(data);selected.clear();conversion.source=source;saveConversion();renderEntries();}
-    file.addEventListener('change',()=>{const value=file.files[0];file.value='';if(value)void run(async()=>{loadPreset(JSON.parse(await value.text()),value.name);presetState.textContent='导入预设JSON · '+value.name;});});search.addEventListener('input',renderEntries);all.addEventListener('change',()=>{for(const e of shown())all.checked?selected.add(e.id):selected.delete(e.id);saveConversion();renderEntries();});
+    // 只在更换预设或搜索时重建条目。勾选时保留滚动容器内所有行、展开的正文和键盘焦点。
+    const visible=new Map();
+    function syncSelection(){
+      let count=0;
+      for(const id of visible.keys())if(selected.has(id))count++;
+      all.checked=visible.size>0&&count===visible.size;
+      all.indeterminate=count>0&&count<visible.size;
+      total.textContent=selected.size+' 已选 / '+visible.size+' 条';
+    }
+    function saveSelection(){
+      conversion.selected=[...selected];
+      syncSelection();
+    }
+    function renderEntries(){
+      const query=search.value.trim().toLowerCase();
+      visible.clear();
+      const rows=[];
+      for(const item of entries){
+        if(query&&![item.name,item.content].join('\n').toLowerCase().includes(query))continue;
+        const label=node('label','pcm-wb-preset-entry'),input=node('input','pcm-wb-checkbox');
+        input.type='checkbox';input.checked=selected.has(item.id);
+        input.setAttribute('aria-label','转换 '+item.name);
+        input.addEventListener('change',()=>{
+          if(input.checked)selected.add(item.id);else selected.delete(item.id);
+          saveSelection();
+        });
+        visible.set(item.id,input);
+        const preview=node('details');
+        preview.append(node('summary','',item.name+(item.enabled?'':' · 已关闭')),node('pre','',item.content));
+        label.append(input,preview);rows.push(label);
+      }
+      list.replaceChildren(...rows);
+      syncSelection();
+    }
+    function loadPreset(data,source=''){
+      entries=presetWorkbenchEntries(data);
+      selected.clear();conversion.source=source;
+      conversion.entries=entries.map(item=>({...item}));conversion.selected=[];
+      renderEntries();
+    }
+    file.addEventListener('change',()=>{const value=file.files[0];file.value='';if(value)void run(async()=>{loadPreset(JSON.parse(await value.text()),value.name);presetState.textContent='导入预设JSON · '+value.name;});});
+    search.addEventListener('input',renderEntries);
+    all.addEventListener('change',()=>{
+      for(const [id,input] of visible){
+        input.checked=all.checked;
+        if(all.checked)selected.add(id);else selected.delete(id);
+      }
+      saveSelection();
+    });
     renderEntries();
   }
   const drag=installWorkbenchDrag(element,{canDrag:(side)=>!busy&&!activeModal&&!compareMode&&!pendingPresetInsert&&!!session[side]?.book,onDrop:({fromSide,id,toSide,anchorId,after})=>void run(()=>{
