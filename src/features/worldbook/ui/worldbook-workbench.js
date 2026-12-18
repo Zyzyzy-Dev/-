@@ -191,7 +191,15 @@ export function createWorldbookWorkbench({host,session=createWorkbenchSession(),
       const search=node('input');search.type='search';search.placeholder='搜索酒馆预设';search.setAttribute('aria-label','搜索酒馆预设');
       const list=node('div','pcm-wb-book-picker'),progress=node('p','pcm-wb-progress');progress.setAttribute('role','status');
       function renderPresets(){list.replaceChildren();const shown=values.filter(([name])=>name.toLowerCase().includes(search.value.trim().toLowerCase()));
-        for(const [name,preset] of shown){const item=button(name,()=>void run(()=>{loadPreset(preset);presetState.textContent='酒馆预设 · '+name;conversion.source=name;saveConversion();picker.close();}),'pcm-wb-book-choice');list.append(item);}
+        for(const [name] of shown){
+          const item=button(name,()=>void run(async()=>{
+            progress.textContent='正在读取预设…';
+            const preset=await host.request('read-preset',{name});
+            if(disposed||!picker.open||!dialog.open||session[side].book!==original)return;
+            loadPreset(preset,name);presetState.textContent='酒馆预设 · '+name;picker.close();
+          }),'pcm-wb-book-choice');
+          list.append(item);
+        }
         if(!shown.length)list.append(node('p','pcm-wb-empty','没有匹配的预设'));
       }
       search.addEventListener('input',renderPresets);pickerBody.append(search,list);renderPresets();search.focus();
