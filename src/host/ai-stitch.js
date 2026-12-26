@@ -1,4 +1,5 @@
 // AI 缝合宿主适配：请求级密钥引用、独立消息、有限取消任务及读盘核验新建。
+import {supportsIndependentApi} from '../features/api/api-sources.js';
 import {API_STORE_KEY,normalizeApiProfile,maskApiSecret} from '../features/api/api-manager.js';
 import {clone,createIdentifier} from '../features/preset/core.js';
 import {libraryFingerprint} from '../shared/library-folders.js';
@@ -24,7 +25,7 @@ function personaApiStore(extensions){
 }
 function personaApiProfiles(extensions){
  const {profiles,folders}=personaApiStore(extensions),ids=new Set();
- const summary=profiles.map(profile=>{
+ const summary=profiles.filter(supportsIndependentApi).map(profile=>{
   const {id,name}=profile;
   if(typeof id!=='string'||!id||ids.has(id)||typeof name!=='string'||!name)throw Error('API 方案标识或名称无效，请在 API 管理中检查');
   ids.add(id);
@@ -42,6 +43,7 @@ function readNamedProfile(profileId,profileVersion,e,persona){
  if(!matching.length)throw Error('API 方案已删除');
  if(matching.length!==1)throw Error('API 方案标识重复，请在 API 管理中检查');
  const profile=matching[0];
+ if(!supportsIndependentApi(profile))throw Error('此方案仅用于聊天补全快切，未发送独立请求');
  if(persona){
   const entry=personaProfileVersions.get(profileId);
   if(!entry||entry.version!==profileVersion||entry.fingerprint!==libraryFingerprint(profile))throw Error('API 方案已被修改或所选版本已失效，请刷新方案后重新选择');
@@ -100,7 +102,7 @@ export async function handleAiStitch(method,payload={}){
  if(method==='persona-api-profiles')return personaApiProfiles(await importExtensions());
  const e=await env().catch(error=>{if(method==='ai-stitch-create')error.name='StitchNotWritten';throw error;});
  if(method==='ai-stitch-presets')return Array.isArray(e.openai.openai_setting_names)?[...e.openai.openai_setting_names]:Object.keys(e.openai.openai_setting_names||{});
- if(method==='ai-stitch-connections')return [{id:'',name:'酒馆当前连接'},...(e.extensions.extension_settings[API_STORE_KEY]?.profiles||[]).map(p=>{profileVersions.set(p.id,JSON.stringify(p));return {id:p.id,name:p.name};})];
+ if(method==='ai-stitch-connections')return [{id:'',name:'酒馆当前连接'},...(e.extensions.extension_settings[API_STORE_KEY]?.profiles||[]).filter(supportsIndependentApi).map(p=>{profileVersions.set(p.id,JSON.stringify(p));return {id:p.id,name:p.name};})];
  if(method==='ai-stitch-connection'||method==='ai-stitch-models'){
   const config=await connection(payload,e);
   if(method==='ai-stitch-connection')return {url:config.connection.custom_url||({openai:'https://api.openai.com/v1',openrouter:'https://openrouter.ai/api/v1'}[config.source]),maskedSecret:config.maskedSecret,model:config.model};
