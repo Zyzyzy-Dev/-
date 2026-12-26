@@ -51,13 +51,28 @@ function readNamedProfile(profileId,profileVersion,e,persona){
  }else if(profileVersions.get(profileId)!==JSON.stringify(profile))throw Error('API方案已被修改，请重新打开面板核对后生成');
  return profile;
 }
+// ST 1.17 的生成和模型查询都忽略 secret_id，只读该来源的活动密钥。
+// 每次都核对酒馆返回的状态，包括无密钥方案。绝不为生成临时切换密钥。
+function checkActiveCredential(keys,key,list,config){
+ if(!Object.hasOwn(keys,key))throw Error('酒馆 1.17 未返回该来源的密钥状态，请刷新酒馆后重试');
+ const entries=list??[];
+ const active=entries.filter(item=>item?.active===true);
+ if(entries.length&&(active.length!==1||!active[0].id||entries.some(item=>typeof item?.active!=='boolean'))){
+  throw Error('酒馆 1.17 的活动密钥状态不明确，请在酒馆密钥管理器中核对');
+ }
+ if(config.secretId&&!entries.some(item=>item.id===config.secretId))throw Error('方案引用的密钥已不存在，请在 API 管理中重新保存方案');
+ if((active[0]?.id||'')!==(config.secretId||'')){
+  throw Error('酒馆 1.17 只能使用该来源当前启用的密钥。请改选「酒馆当前连接」或密钥匹配的方案。如需独立使用其他密钥，请升级到普通 ST 1.18 及以上版本');
+ }
+}
 async function connection({profileId,profileVersion,expectedSource},e){
  const savedPersonaProfile=Boolean(profileId)&&profileVersion!==undefined;
  const profile=profileId?clone(readNamedProfile(profileId,profileVersion,e,savedPersonaProfile)):null;
  const version=await json('/version',undefined,e.script);
- // Only claim the upstream contract actually inspected. Derivative backends need a separate adapter.
- const match=/^1\.(\d+)\./.exec(String(version.pkgVersion||''));
- if(!match||Number(match[1])<18||version.agent&&!String(version.agent).includes('SillyTavern'))throw Error('独立密钥调用需要已核验的普通 ST 1.18+ 接口；此宿主/TT 尚未验证，未切换连接');
+ const match=/^1\.(\d+)(?:\.|$)/.exec(String(version?.pkgVersion||''));
+ if(!match||version.agent&&!String(version.agent).includes('SillyTavern'))throw Error('未识别到支持的普通 SillyTavern，TT 等衍生端暂不支持独立生成，未发送请求');
+ const minor=Number(match[1]);
+ if(minor<17)throw Error('酒馆版本过低，请升级到普通 SillyTavern 1.17 或更高版本');
  if(!profile&&e.script.main_api!=='openai')throw Error('当前连接不是聊天补全；未切换到其他连接');
  const settings=e.openai.oai_settings;
  const source=profile?(profile.source||'custom'):settings.chat_completion_source;
@@ -69,20 +84,25 @@ async function connection({profileId,profileVersion,expectedSource},e){
   ...(source==='custom'?{additional:normalizeApiAdditional(settings)}:{}),
  };
  if(!supportsIndependentApi(config))throw Error('反向代理暂不支持独立调用，请选择直连方案');
+ config.activeKeyOnly=minor===17;
  const key=secretScope(source,config.connection);
  const keys=key?await json('/api/secrets/read',{},e.script):{};
  // 核对等待期间的方案修改。只使用本方案引用的密钥，不调用切换接口。
  if(profile)readNamedProfile(profileId,profileVersion,e,savedPersonaProfile);
- else if(e.script.main_api!=='openai'||source!==e.openai.oai_settings.chat_completion_source)throw Error('酒馆当前连接已变化，请重新选择');
+ else if(e.script.main_api!=='openai'||source!==e.openai.oai_settings.chat_completion_source||
+  (config.activeKeyOnly&&source==='custom'&&config.connection.custom_url!==String(e.openai.oai_settings.custom_url||'').trim())){
+  throw Error('酒馆当前连接已变化，请重新选择');
+ }
  if(source!=='custom'&&adapter.fields.length)assertSourceMatch(e.openai,config,'model');
  if(source==='azure_openai'&&!config.connection.azure_api_version)throw Error('请先在酒馆设置 Azure API 版本并重新保存方案');
  if(!key){
-  if(source!=='pollinations'||Number(match[1])<19)throw Error('当前酒馆不支持此来源的匿名调用');
+  if(source!=='pollinations'||minor<19)throw Error('当前酒馆不支持此来源的匿名调用');
   return {...config,maskedSecret:''};
  }
  const list=keys?.[key];
  if(!keys||typeof keys!=='object'||Array.isArray(keys)||list!=null&&!Array.isArray(list))throw Error('当前后端未提供多密钥引用接口');
- if(!profile)config.secretId=list?.find(k=>k.active)?.id;
+ if(!profile)config.secretId=list?.find(k=>k?.active)?.id;
+ if(config.activeKeyOnly)checkActiveCredential(keys,key,list,config);
  if(source==='custom'&&!config.secretId&&(profile||!list?.length)){
   if(list?.some(item=>item.id===NO_CUSTOM_SECRET))throw Error('密钥库存在无密钥占位冲突，请在 API 管理中检查');
   return {...config,secretId:NO_CUSTOM_SECRET,maskedSecret:''};
@@ -95,7 +115,7 @@ async function connection({profileId,profileVersion,expectedSource},e){
 }
 function requestBody(config,messages,overrides,lib,outputTokens){
  const parseYaml=text=>lib.yaml.parse(text);
- return applyStitchOverrides(buildIndependentRequest(config,messages,parseYaml,outputTokens),overrides,parseYaml,config.savedPersonaProfile);
+ return applyStitchOverrides(buildIndependentRequest(config,messages,parseYaml,outputTokens),overrides,parseYaml,config.savedPersonaProfile||config.activeKeyOnly);
 }
 async function persistence(e){
  if(store)return store;
