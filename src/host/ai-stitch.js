@@ -51,21 +51,30 @@ function readNamedProfile(profileId,profileVersion,e,persona){
  }else if(profileVersions.get(profileId)!==JSON.stringify(profile))throw Error('API方案已被修改，请重新打开面板核对后生成');
  return profile;
 }
-// ST 1.17 的生成和模型查询都忽略 secret_id，只读该来源的活动密钥。
-// 每次都核对酒馆返回的状态，包括无密钥方案。绝不为生成临时切换密钥。
+// ST 1.17 忽略 secret_id。只有自定义来源可以用单次请求头指定另一把密钥。
 function checkActiveCredential(keys,key,list,config){
  if(!Object.hasOwn(keys,key))throw Error('酒馆 1.17 未返回该来源的密钥状态，请刷新酒馆后重试');
  const entries=list??[];
  const active=entries.filter(item=>item?.active===true);
- if(entries.length&&(active.length!==1||!active[0].id||entries.some(item=>typeof item?.active!=='boolean'))){
+ if(entries.length&&(active.length!==1||entries.some(item=>typeof item?.active!=='boolean'||typeof item.id!=='string'||!item.id)||
+  new Set(entries.map(item=>item.id)).size!==entries.length)){
   throw Error('酒馆 1.17 的活动密钥状态不明确，请在酒馆密钥管理器中核对');
  }
  if(config.secretId&&!entries.some(item=>item.id===config.secretId))throw Error('方案引用的密钥已不存在，请在 API 管理中重新保存方案');
- if((active[0]?.id||'')!==(config.secretId||'')){
-  throw Error('酒馆 1.17 只能使用该来源当前启用的密钥。请改选「酒馆当前连接」或密钥匹配的方案。如需独立使用其他密钥，请升级到普通 ST 1.18 及以上版本');
- }
+ if((active[0]?.id||'')===(config.secretId||''))return;
+ if(config.source==='custom'&&config.secretId)return;
+ if(config.source==='custom')throw Error('酒馆 1.17 不能在已有活动密钥时直接使用无密钥方案，请选择绑定密钥的方案');
+ throw Error('酒馆 1.17 只能使用该来源当前启用的密钥。请在酒馆启用方案绑定的密钥后重新选择，或改选「酒馆当前连接」');
 }
-async function connection({profileId,profileVersion,expectedSource},e){
+const manualKeyHint='方案密钥与酒馆「自定义」当前使用的密钥不同。请填写本次密钥，不会切换聊天连接。';
+// 原版 1.17 仅在服务器已允许查看密钥时才会在 read 中返回完整值。
+// 掩码、权限不明或异常均要求手填。密钥仅在宿主构造本次请求时使用。
+async function legacyCustomKey(value,script){
+ if(typeof value!=='string'||!value||/[^\x21-\x7e]|\*{3,}/.test(value))return;
+ const settings=await json('/api/secrets/settings',{},script).catch(()=>null);
+ if(settings?.allowKeysExposure===true)return value;
+}
+async function connection({profileId,profileVersion,expectedSource,overrides},e){
  const savedPersonaProfile=Boolean(profileId)&&profileVersion!==undefined;
  const profile=profileId?clone(readNamedProfile(profileId,profileVersion,e,savedPersonaProfile)):null;
  const version=await json('/version',undefined,e.script);
@@ -109,13 +118,26 @@ async function connection({profileId,profileVersion,expectedSource},e){
  }
  const secret=config.secretId&&list?.find(k=>k.id===config.secretId);
  if(!secret)throw Error(profile?'方案引用的密钥已不存在，请在 API 管理中重新保存方案':'当前连接没有活动密钥，未使用其他密钥');
+ if(config.activeKeyOnly&&source==='custom'&&!secret.active){
+  if(overrides?.key===undefined){
+   config.requestKey=await legacyCustomKey(secret.value,e.script);
+   readNamedProfile(profileId,profileVersion,e,savedPersonaProfile);
+  }
+  config.needsManualKey=!config.requestKey;
+ }
  // ST 1.18–1.19 的 Vertex 身份验证只读该来源的活动密钥，忽略请求级 secret_id。
  if(source==='vertexai'&&!secret.active)throw Error('Vertex AI 只能使用酒馆中该来源当前启用的密钥。所选方案密钥不一致，未发送请求');
  return {...config,maskedSecret:maskApiSecret(secret.value)};
 }
 function requestBody(config,messages,overrides,lib,outputTokens){
+ if(config.needsManualKey&&overrides?.key===undefined)throw Error(manualKeyHint);
  const parseYaml=text=>lib.yaml.parse(text);
- return applyStitchOverrides(buildIndependentRequest(config,messages,parseYaml,outputTokens),overrides,parseYaml,config.savedPersonaProfile||config.activeKeyOnly);
+ const body=buildIndependentRequest(config,messages,parseYaml,outputTokens);
+ if(config.requestKey){
+  if(body.custom_include_headers&&Object.hasOwn(parseYaml(body.custom_include_headers),'Authorization'))throw Error('方案还设置了额外的 Authorization 请求头，请核对方案或明确填写本次密钥');
+  overrides={...overrides,key:config.requestKey};
+ }
+ return applyStitchOverrides(body,overrides,parseYaml,config.savedPersonaProfile||config.activeKeyOnly);
 }
 async function persistence(e){
  if(store)return store;
@@ -138,6 +160,7 @@ export async function handleAiStitch(method,payload={}){
   if(method==='ai-stitch-connection')return {
    source:config.source,url:config.connection.custom_url||'',sourceLabel:config.source==='custom'?'':adapter.label,localModels,
    maskedSecret:config.maskedSecret,model:config.model,
+   ...(config.needsManualKey?{keyHint:manualKeyHint}:{}),
   };
   if(config.source!=='custom'&&(payload.overrides?.url!==undefined||payload.overrides?.key!==undefined))throw Error('只有自定义来源允许临时修改地址或密钥');
   if(localModels){
