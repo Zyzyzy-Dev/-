@@ -27,7 +27,7 @@ export function readSourceConnection(openai, source) {
 
 export function assertSourceAvailable(source) {
   const config = sourceConfig(source);
-  const select = document.querySelector('#chat_completion_source');
+  const select = globalThis.document?.querySelector('#chat_completion_source');
   if (!config || (select && !Array.from(select.options).some(o=>o.value===source && !o.disabled))) {
     throw Error('此酒馆版本没有启用方案所需的聊天补全来源');
   }

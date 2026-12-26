@@ -57,6 +57,6 @@ export function sameConnection(source, left, right) {
 }
 
 export function supportsIndependentApi(profile) {
-  return !profile.source || profile.source === 'custom' ||
-    (['openai','openrouter'].includes(profile.source) && !profile.connection?.proxyName && profile.model !== 'OR_Website');
+  // 反向代理方案只记录了名称，不能仅凭名称确定本次材料的接收地址。
+  return !!sourceConfig(profile.source || 'custom') && !profile.connection?.proxyName;
 }
