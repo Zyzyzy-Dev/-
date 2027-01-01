@@ -1,6 +1,7 @@
 // 预设更新编辑器 · 酒馆宿主桥：与 host/ 下原生列表适配共同封装主 document/API。
 import {EDITOR_PREFERENCES_KEY,normalizeEditorPreferences} from '../features/preset/editor-preferences.js';
 import { installNativeGroups } from './native-groups.js';
+import { installPluginWindow } from './plugin-window.js';
 import { handleAiStitch } from './ai-stitch.js';
 import { handlePersonaRequest } from './persona-workbench.js';
 import { exportPresetFile } from './preset-export.js';
@@ -1955,15 +1956,18 @@ function createHostDialog() {
   applyImportantStyles(dialog, {
     position: 'fixed',
     inset: '0',
-    width: '100vw',
-    height: '100dvh',
-    'max-width': 'none',
-    'max-height': 'none',
-    margin: '0',
+    'max-width': 'calc(100vw - 8px)',
+    'max-height': 'calc(100dvh - 8px)',
+    'min-width': '0',
+    'min-height': '0',
+    margin: 'auto',
     padding: '0',
     border: '0',
     overflow: 'hidden',
-    background: '#282828',
+    background: 'transparent',
+    'box-shadow': '0 0 0 1px #8886, 0 8px 26px #0003',
+    animation: 'none',
+    transition: 'none',
     color: '#ebdbb2',
   });
 
@@ -1992,6 +1996,7 @@ class AppHost {
     this.port = null;
     this.uiReady = false;
     this.openRequested = false;
+    this.openId = 0;
     this.tavernEventsBound = false;
     this.environmentBound = false;
     this.ttKeyboard = 0;
@@ -2005,15 +2010,27 @@ class AppHost {
   open(apiQuick = false, editorQuick = false, personaQuick = false) {
     this.apiQuick = apiQuick;this.editorQuick=editorQuick;this.personaQuick=personaQuick;
     this.openRequested = true;
+    this.openId++;
     if (!this.dialog?.isConnected) this.mount();
+    this.sizeWindow(apiQuick);
+    // 先以实际宽高排版，等内页已创建再进入模态，加载中酒馆仍然可见、可用。
+    if (!this.dialog.open) this.dialog.setAttribute('data-preparing', '');
+    if (this.uiReady) this.sendOpen();
+  }
+
+  sendOpen() {
+    this.sendEvent('open', {openId:this.openId,apiQuick:this.apiQuick,editorQuick:this.editorQuick,personaQuick:this.personaQuick});
+  }
+
+  reveal(openId) {
+    if (!this.openRequested || openId !== this.openId) return;
+    this.dialog.removeAttribute('data-preparing');
     try {
       if (!this.dialog.open) this.dialog.showModal();
     } catch (error) {
       console.error(`[${APP_ID}] open host dialog failed`, error);
       this.dialog.setAttribute('open', '');
     }
-    applyImportantStyles(this.dialog, apiQuick ? {width:'min(600px, 96vw)',height:'min(780px, 92dvh)',margin:'auto','border-radius':'16px'} : {width:'100vw',height:'100dvh',margin:'0','border-radius':'0'});
-    if (this.uiReady) this.sendEvent('open', {apiQuick:this.apiQuick,editorQuick:this.editorQuick,personaQuick:this.personaQuick});
   }
 
   requestClose() {
@@ -2022,19 +2039,25 @@ class AppHost {
   }
 
   close() {
+    if (!this.openRequested && !this.dialog?.open) return;
     this.openRequested = false;
-    if (!this.dialog?.open) return;
-    try {
-      this.dialog.close();
-    } catch {
-      this.dialog.removeAttribute('open');
+    this.dialog?.removeAttribute('data-preparing');
+    if (this.dialog?.open) {
+      try {
+        this.dialog.close();
+      } catch {
+        this.dialog.removeAttribute('open');
+      }
     }
+    // 同一端口先发收尾再接收下次打开，避免异步 close 事件误关重开的页面。
+    this.sendEvent('host-closed');
   }
 
   mount() {
     const mounted = createHostDialog();
     this.dialog = mounted.dialog;
     this.iframe = mounted.iframe;
+    this.sizeWindow = installPluginWindow(this.dialog);
     let backdropPointer = false;
     const outside = event => {
       const rect = this.dialog.getBoundingClientRect();
@@ -2047,8 +2070,8 @@ class AppHost {
     });
     this.dialog.addEventListener('cancel', event => {event.preventDefault();this.requestClose();});
     this.dialog.addEventListener('close', () => {
-      this.openRequested = false;
-      this.sendEvent('host-closed');
+      if (this.dialog.open || this.dialog.hasAttribute('data-preparing')) return;
+      this.close();
     });
     this.bindEnvironment();
     this.bindTavernEvents();
@@ -2151,7 +2174,12 @@ class AppHost {
       this.uiReady = true;
       this.bindTavernEvents();
       this.sendEnvironment();
-      if (this.openRequested) this.sendEvent('open', {apiQuick:this.apiQuick,editorQuick:this.editorQuick,personaQuick:this.personaQuick});
+      if (this.openRequested) this.sendOpen();
+    } else if (message.name === 'opened') {
+      this.reveal(message.payload?.openId);
+    } else if (message.name === 'open-failed' && message.payload?.openId === this.openId) {
+      this.close();
+      globalThis.toastr?.error?.('酒馆盒子打开失败，请刷新酒馆后重试。');
     } else if (message.name === 'close') {
       this.close();
     }
@@ -2249,10 +2277,6 @@ class AppHost {
 
   sendEnvironment() {
     const environment = this.environmentSnapshot();
-    const background = environment.theme['--SmartThemeBlurTintColor'];
-    const color = environment.theme['--SmartThemeBodyColor'];
-    if (background) this.dialog?.style.setProperty('background', background, 'important');
-    if (color) this.dialog?.style.setProperty('color', color, 'important');
     this.sendEvent('environment', environment);
   }
 }

@@ -18,7 +18,7 @@ export function installPaneLayout(dialog, onEnvironment) {
   grip.setAttribute('role', 'separator');
   grip.setAttribute('aria-orientation', 'horizontal');
   grip.setAttribute('aria-label', '调整新旧预设高度比例');
-  grip.title = '长按后上下拖动调整比例；方向键微调，Home 恢复各半';
+  grip.title = '鼠标上下拖动或触屏长按后拖动调整比例，方向键微调，Home 恢复各半';
   panes.forEach((pane, i) => { pane.id = dialog.id + '-pane-' + (i ? 'new' : 'old'); });
   grip.setAttribute('aria-controls', panes.map(pane => pane.id).join(' '));
   // 把手固定在面板顶部中央，不参与标题与工具按钮的横向排布。
@@ -66,12 +66,14 @@ export function installPaneLayout(dialog, onEnvironment) {
     gesture = { id: event.pointerId, x: event.clientX, y: event.clientY, old: sizes.old, total: sizes.total, ratio, holding: false };
     grip.setPointerCapture(event.pointerId);
     grip.focus({ preventScroll: true });
-    timer = setTimeout(() => {
+    const begin = () => {
       if (!gesture) return;
       gesture.holding = true;
       grip.classList.add('pcm-resizer-holding');
       dialog.classList.add('pcm-resizing-panes');
-    }, 300);
+    };
+    if (event.pointerType === 'touch') timer = setTimeout(begin, 300);
+    else begin();
     event.preventDefault();
   };
   const move = event => {

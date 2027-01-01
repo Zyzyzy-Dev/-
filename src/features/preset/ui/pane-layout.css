@@ -15,6 +15,9 @@
 .pcm-dialog .pcm-pane .pcm-group-actions .menu_button{height:24px!important;min-height:24px!important;padding:2px 7px!important;font-size:10px!important;border-radius:7px!important;box-shadow:none!important}
 .pcm-pane-resizer{display:none}
 @media(min-width:901px){
+  /* 主窗口拉矮时仍保留列表操作区，更矮时让整个编辑区纵向滚动。 */
+  .pcm-dialog .pcm-app{min-height:580px}
+  .pcm-dialog .pcm-app .pcm-compare{max-height:clamp(250px,100dvh - 330px,62dvh)}
   .pcm-dialog .pcm-header{grid-template-columns:auto minmax(150px,1fr) auto auto!important;gap:7px!important}
   .pcm-dialog .pcm-project-bar{grid-column:2;grid-row:1;order:0;width:auto!important;min-width:0;justify-self:start}
   .pcm-dialog .pcm-header-toggles{grid-column:3;grid-row:1}
