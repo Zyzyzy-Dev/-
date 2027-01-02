@@ -6,6 +6,7 @@ import { handleAiStitch } from './ai-stitch.js';
 import { handlePersonaRequest } from './persona-workbench.js';
 import { exportPresetFile } from './preset-export.js';
 import {presetCreateIO, saveImportedPreset} from './preset-create.js';
+import {refreshSavedTtPreset, refreshWrappedRows} from './tt-preset-refresh.js';
 import {presetSummaries,readCatalogPreset} from './preset-catalog.js';
 import {downloadJsonFile} from './json-download.js';
 import {buildSnapshotShare, readSnapshotShare, makeImportedSnapshots, MAX_SNAPSHOT_SHARE_COUNT} from '../features/snapshot/snapshot-share.js';
@@ -264,20 +265,27 @@ async function handleRequest(method, payload, controller) {
     const preset = payload?.preset;
     if (!name || !preset || !Array.isArray(preset.prompts)) throw new Error('预设名称或数据无效');
     const manager = await getPresetManager();
-    const {oai_settings}=await import('/scripts/openai.js');
-    const source=await readPresetWithLiveHelper(manager,name,oai_settings);
+    const openai=await import('/scripts/openai.js');
+    const source=await readPresetWithLiveHelper(manager,name,openai.oai_settings);
     if(!source)throw new Error('来源预设已不存在，请重新载入后保存');
     const saved = withPresetHelperBinding(preset,source);
-    // 先看原生酒馆预设管理器当前选中的预设：同名才走 savePreset 的「重新应用刷新」路径
-    // （updateList 会重选该项并触发 change → 重载生成设置并发出 PRESET_CHANGED）；
-    // 不同名则用 skipUpdate 静默写盘，避免酒馆把活动预设切到被保存的预设，
-    // 再手动把内存中的预设数据同步为 saved（updateList 被跳过，与 ST 自身 writePresetExtensionField 的用法一致）。
+    const savedResult=()=>{
+      const fresh=readPresetByName(manager,name);
+      if(globalThis.__TAURITAVERN__ && fresh) controller.trackTtPreset(manager,openai,fresh);
+      return clone(fresh);
+    };
+    // TT 写入和应用分两步，写完再检查面板是否已冻结。普通酒馆仍走原生保存。
     const activeName = typeof manager.getSelectedPresetName === 'function'
       ? String(manager.getSelectedPresetName() || '') : '';
-    if (shouldRefreshActivePreset(activeName, name)) {
+    const active=shouldRefreshActivePreset(activeName, name);
+    if (active && !(globalThis.__TAURITAVERN__ && typeof manager.updateList === 'function')) {
       await manager.savePreset(name, saved);
     } else {
       await manager.savePreset(name, saved, { skipUpdate: true });
+      if (active && await refreshSavedTtPreset(manager,openai,name,saved,withSnapshotTimeout)) {
+        return savedResult();
+      }
+      // 非活动预设只同步缓存，不切换当前选择。
       const current=readPresetByName(manager,name);
       // 保留 Tavern Sprint 管理的对象引用，已回收时让下次读取走宿主，避免永久占用缓存。
       if(current?.__tavernSprintPreset?.collection==='openai')return clone(saved);
@@ -289,7 +297,7 @@ async function handleRequest(method, payload, controller) {
       const { presets, preset_names: names } = manager.getPresetList();
       applyPresetToMemory(presets, names, name, saved);
     }
-    return clone(readPresetByName(manager, name));
+    return savedResult();
   }
   throw new Error(`未知宿主请求：${method}`);
 }
@@ -2190,6 +2198,15 @@ class AppHost {
     this.port.postMessage({ type: 'event', name, payload });
   }
 
+  // 保存非活动预设不触发切换。以后用户手动选中时，只为编辑器保存过的同一份对象补刷。
+  trackTtPreset(manager, openai, preset) {
+    this.ttSavedPresets ??= new WeakSet();
+    this.ttSavedPresets.add(preset);
+    this.refreshSavedRows = async name => {
+      if (this.ttSavedPresets.has(readPresetByName(manager,name))) await refreshWrappedRows(manager,openai,name);
+    };
+  }
+
   bindTavernEvents() {
     if (this.tavernEventsBound) return;
     try {
@@ -2200,6 +2217,7 @@ class AppHost {
       eventSource.on(eventTypes.PRESET_CHANGED, data => {
         if (!data || (data.apiId && data.apiId !== 'openai') || !data.name) return;
         this.sendEvent('preset-changed', { apiId: data.apiId || 'openai', name: String(data.name) });
+        this.refreshSavedRows?.(data.name).catch(error => console.warn('[preset-compare-migrator] TT 预设条目刷新失败',error));
       });
       for (const event of [eventTypes.CHATCOMPLETION_MODEL_CHANGED, eventTypes.CHATCOMPLETION_SOURCE_CHANGED]) {
         if (event) eventSource.on(event, () => this.sendEvent('preset-tokenizer-changed'));

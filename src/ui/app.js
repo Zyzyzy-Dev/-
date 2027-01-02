@@ -1014,7 +1014,10 @@ async function saveSideToTavern(side){
     }
     if(!applyTavernPreset(side,name,fresh))throw Error('保存完成，但未能从酒馆读回最新预设');
     pcmToast('已保存回酒馆预设「'+name+'」','success');
-  }catch(error){console.error('[preset-compare-migrator] save to tavern failed',error);pcmToast('保存回酒馆失败：'+error.message,'error');}
+  }catch(error){
+    if(error.name==='PresetRefreshPending'){pcmToast(error.message,'warning');return;}
+    console.error('[preset-compare-migrator] save to tavern failed',error);pcmToast('保存回酒馆失败：'+error.message,'error');
+  }
   finally{savingPresetSides.delete(side);if(source)savingPresetNames.delete(source);}
 }
 /* 保存后或收到宿主事件后，按名经桥请求酒馆中的最新预设。 */
