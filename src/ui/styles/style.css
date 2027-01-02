@@ -521,6 +521,21 @@ dialog{font-family:var(--mainFontFamily)}
    ============================================================ */
 .pcm-dialog .pcm-free-select input[type="checkbox"]{display:none!important;width:0!important;height:0!important;min-width:0!important;min-height:0!important;margin:0!important;padding:0!important;appearance:none!important;-webkit-appearance:none!important}
 .pcm-title-block,.pcm-window-actions,.pcm-header-toggles{display:flex;align-items:center;min-width:0}
+/* 外窗只从标题或留白开始移动。保留输入框、菜单和条目自己的指针行为。 */
+.pcm-dialog[data-movable] :is(.pcm-home-top,.pcm-header,.pcm-persona-header,.pcm-snapshot-header,.pcm-wb-header){
+  cursor:grab;user-select:none;-webkit-user-select:none
+}
+.pcm-dialog[data-movable] :is(.pcm-home-brand,.pcm-window-move,.pcm-header,.pcm-persona-header,.pcm-snapshot-header,.pcm-wb-header){touch-action:none}
+.pcm-dialog .pcm-header .pcm-window-move{
+  all:unset;order:-1;cursor:grab;flex:0 0 24px;height:28px;display:grid;place-items:center;
+  touch-action:none;border-radius:6px;-webkit-touch-callout:none
+}
+.pcm-dialog .pcm-header .pcm-window-move::before{
+  content:"";width:12px;height:18px;opacity:.6;
+  background:radial-gradient(circle,currentColor 1.35px,transparent 1.6px) center/6px 6px
+}
+.pcm-dialog .pcm-header .pcm-window-move:is(:hover,:focus-visible){background:var(--pcm-selection);outline:1px solid var(--pcm-selection-edge)}
+.pcm-dialog[data-movable] .pcm-moving,.pcm-dialog .pcm-moving .pcm-window-move{cursor:grabbing}
 .pcm-title-block{gap:10px}.pcm-title-copy{min-width:0}.pcm-window-actions,.pcm-header-toggles{gap:6px;flex-wrap:nowrap}.pcm-header-toggles{white-space:nowrap}
 .pcm-desktop-undo{flex:0 0 auto}.pcm-pane-undo{display:none!important}
 
@@ -571,7 +586,7 @@ dialog{font-family:var(--mainFontFamily)}
 .pcm-btn-icon{display:none}
 .pcm-btn-text{white-space:nowrap}
 .pcm-pane-head [data-action=pull-tavern] .pcm-btn-tavern-short{display:none}
-@media(max-width:520px){
+@media(max-width:520px),(min-width:721px) and (max-width:900px){
   .pcm-btn-icon{display:inline-flex!important}
   .pcm-pane-head .pcm-btn-text{display:none!important}
   .pcm-pane{grid-template-columns:minmax(0,1fr)!important}

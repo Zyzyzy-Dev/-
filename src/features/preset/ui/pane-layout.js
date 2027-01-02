@@ -23,7 +23,7 @@ export function installPaneLayout(dialog, onEnvironment) {
   grip.setAttribute('aria-controls', panes.map(pane => pane.id).join(' '));
   // 把手固定在面板顶部中央，不参与标题与工具按钮的横向排布。
   panes[1].querySelector('.pcm-pane-head').append(grip);
-  const mobile = matchMedia('(max-width: 900px)');
+  const mobile = matchMedia('(max-width: 720px)');
   let ratio = 0.5, sizes = paneHeights(320, ratio), gesture = null, timer = 0, frame = 0;
   try {
     const saved = Number(localStorage.getItem(STORAGE_KEY));

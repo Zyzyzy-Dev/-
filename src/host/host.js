@@ -2185,6 +2185,8 @@ class AppHost {
       if (this.openRequested) this.sendOpen();
     } else if (message.name === 'opened') {
       this.reveal(message.payload?.openId);
+    } else if (message.name === 'window-move') {
+      this.sizeWindow.move(message.payload);
     } else if (message.name === 'open-failed' && message.payload?.openId === this.openId) {
       this.close();
       globalThis.toastr?.error?.('酒馆盒子打开失败，请刷新酒馆后重试。');

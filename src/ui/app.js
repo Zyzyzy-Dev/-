@@ -36,6 +36,7 @@ import { createWorkbenchSelects } from '../features/worldbook/ui/worldbook-selec
 import {createRegexEditor} from '../features/preset/ui/regex-editor.js';
 import {editRegexScript,groupRegexScripts,deleteRegexScripts,renameRegexGroup,removeRegexGroup} from '../features/preset/regex-edit.js';
 import { host } from './bridge/bridge.js';
+import { installWindowMove } from './bridge/window-move.js';
 import {createDiagnosticsAction} from './diagnostics.js';
 import {createStitchSession} from '../features/preset/ai-stitch/session.js';
 import {createAiStitchPanel} from '../features/preset/ui/ai-stitch-panel.js';
@@ -534,7 +535,7 @@ function placeDroppedPrompts(sourceSide,targetSide,ids,beforeId,groupId){
 function setFreeSelect(enabled){if(tempLibrarySide){state.freeSelect.enabled=enabled;resetTempLibrarySelection();}else state.freeSelect={enabled,oldId:null,newId:null};state.activeId=null;state.activeSide=null;const toggle=document.querySelector('[data-free-select]');if(toggle)toggle.checked=enabled;saveUiPrefs();hideCompare();renderAll();pcmToastr.info(enabled?(tempLibrarySide?'选择一个预设条目与一个临时库条目进行对比':'请先选择旧版条目，再选择新版条目'):'已关闭自由选择');}
 function setIgnoreWhitespace(enabled){state.ignoreWhitespace=enabled;saveUiPrefs();rebuildCache();renderAll();pcmToastr.info(enabled?'已忽略仅空白（空格/换行/缩进）不同的差异':'已恢复逐字精确比对');}
 function setShowSimilarity(enabled){state.showSimilarity=enabled;saveUiPrefs();renderAll();pcmToastr.info(enabled?'已显示同名条目正文差异百分比':'已隐藏差异百分比');}
-function setSyncScroll(enabled){state.syncScroll=enabled;saveUiPrefs();pcmToastr.info(enabled?(matchMedia('(max-width:900px)').matches?'已开启同步滚动：左右列表按渲染序位对齐（竖排布局下仅位置联动）':'已开启同步滚动：左右列表按渲染序位对齐'):'已关闭同步滚动');}
+function setSyncScroll(enabled){state.syncScroll=enabled;saveUiPrefs();pcmToastr.info(enabled?(matchMedia('(max-width:720px)').matches?'已开启同步滚动：左右列表按渲染序位对齐（竖排布局下仅位置联动）':'已开启同步滚动：左右列表按渲染序位对齐'):'已关闭同步滚动');}
 /* 同步滚动(v1.6.2)：开启后左右列表按 prompt_order 渲染顺序对齐滚动。取源列表视口中心行为锚点，
    换算成其渲染顺序(filtered)中的序位，目标列表滚到同序位条目行(不要求同 id，两侧排序保持一致即可联动)；
    rAF 节流 + guard 吞掉对侧回写触发的事件防死循环；锚点是未注入行/目标序位缺失时静默跳过；面板销毁随 dialog 一起释放。 */
@@ -837,7 +838,7 @@ function renderTempLibraryDetail(reveal=false,allowUnpaired=false){
   else forms.append(editor);
   detail.append(head,forms);detail.closest('.pcm-app').classList.add('pcm-single-detail');setupLiveDiff(detail);
   if(item){const disposeHighlight=detail._pcmDisposeHighlight,disposeAlignment=alignTempLibraryBodies(forms);detail._pcmDisposeHighlight=()=>{disposeAlignment();disposeHighlight?.();};}
-  if(reveal&&matchMedia('(max-width:900px)').matches)scrollToCompare(detail);
+  if(reveal&&matchMedia('(max-width:720px)').matches)scrollToCompare(detail);
   else if(!wasHidden){detail.scrollTop=scroll;dialog.scrollTop=dialogScroll;}
 }
 function renderSingleDetail(reveal,side=singleSide){const detail=document.querySelector('[data-compare]'),prompt=byId(side).get(state.activeId);if(!detail||!prompt){hideCompare();return;}detail._pcmDisposeHighlight?.();detail.replaceChildren();detail.classList.remove('pcm-hidden');const head=el('header','pcm-compare-head');head.append(el('h3','',prompt.name||'未命名条目'),btn('返回列表','collapse','pcm-collapse'));const forms=el('div','pcm-version-forms');forms.append(versionEditor(side,prompt));detail.append(head,forms);installVariableReferencePicker(detail,{getPreset:side=>state[side],isInjected:(side,id)=>{const p=byId(side).get(id);return p&&isInjected(side,p);}});const entryTools=installDetailTools(detail);detail._pcmDisposeHighlight=()=>entryTools.dispose();detail.closest('.pcm-app').classList.add('pcm-single-detail');if(reveal&&matchMedia('(max-width:900px)').matches)scrollToCompare(detail);}
@@ -1331,6 +1332,7 @@ function movePrompt(sourceSide,targetSide,id,beforeId,quiet,skipUndo,resolution)
 let outerScrollTouch=null;
 function isOuterScrollSurface(target){
   if(!target||typeof target.closest!=='function')return false;
+  if(target.closest('.pcm-moving'))return false;
   // 快照页的正文、条目列表和整页由浏览器接续滚动，外层手势不能提前取消 touchmove。
   if(target.closest('.pcm-snapshot-manager,.pcm-persona-material-dialog'))return false;
   if(target.closest('.pcm-migration-modal,.pcm-replace-panel,.pcm-ai-stitch,[data-temp-library],.pcm-list,.pcm-picker,.pcm-pane-resizer,.pcm-wb-list,.pcm-wb-modal,.pcm-wb-select-menu'))return false;
@@ -1721,6 +1723,7 @@ async function startApplication(){
   host.on('open',payload=>{
     try{
       const dialog=shell();
+      installWindowMove(dialog, host, payload?.apiQuick);
       openDialogSafe(dialog);
       if(payload?.personaQuick)showPersonaWorkbench();
       else if(payload?.editorQuick)showEditor(true);
