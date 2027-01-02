@@ -13,19 +13,14 @@ export function installWindowMove(dialog, host, quick) {
   handle.setAttribute('aria-label', '移动酒馆盒子窗口');
   actions.prepend(handle);
   const send = (phase, dx, dy) => host.notify('window-move', {phase, dx, dy});
-  let drag, frame;
-  const flush = () => {
-    frame = 0;
-    send('move', drag.dx, drag.dy);
-  };
+  let drag;
+  // 只在抓住标题栏期间阻止惯性滚动，避免快速松手后首次点击酒馆被吞掉。
+  const preventFling = event => { if (event.cancelable) event.preventDefault(); };
   const finish = () => {
     if (!drag) return;
-    if (frame) {
-      cancelAnimationFrame(frame);
-      flush();
-    }
     const {header, capture, id} = drag;
     drag = null;
+    capture.removeEventListener('touchmove', preventFling);
     header.classList.remove('pcm-moving');
     if (capture.hasPointerCapture(id)) capture.releasePointerCapture(id);
     window.removeEventListener('blur', finish);
@@ -38,6 +33,7 @@ export function installWindowMove(dialog, host, quick) {
     event.preventDefault();
     const capture = event.target === handle ? handle : header;
     capture.setPointerCapture(event.pointerId);
+    if (event.pointerType === 'touch') capture.addEventListener('touchmove', preventFling, {passive:false});
     drag = {id:event.pointerId, header, capture, x:event.screenX, y:event.screenY};
     header.classList.add('pcm-moving');
     window.addEventListener('blur', finish);
@@ -45,9 +41,8 @@ export function installWindowMove(dialog, host, quick) {
   });
   dialog.addEventListener('pointermove', event => {
     if (!drag || drag.id !== event.pointerId) return;
-    drag.dx = event.screenX - drag.x;
-    drag.dy = event.screenY - drag.y;
-    if (!frame) frame = requestAnimationFrame(flush);
+    // 端口投递已是异步，内页不额外等下一帧再交给外窗。
+    send('move', event.screenX - drag.x, event.screenY - drag.y);
   });
   for (const type of ['pointerup','pointercancel','lostpointercapture']) {
     dialog.addEventListener(type, event => { if (drag?.id === event.pointerId) finish(); });

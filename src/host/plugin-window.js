@@ -20,13 +20,12 @@ export function movedWindow(rect, dx, dy, viewport) {
   };
 }
 
-export function installPluginWindow(dialog) {
+export function installPluginWindow(dialog, onSizing = () => {}) {
   const id = '#' + dialog.id;
   const style = document.createElement('style');
   style.textContent = `
-    ${id}:not([open]) { display:none!important }
-    ${id}[data-preparing]:not([open]) { display:block!important; visibility:hidden!important; pointer-events:none!important }
-    ${id}::backdrop { background:transparent!important; backdrop-filter:none!important; -webkit-backdrop-filter:none!important; animation:none!important; transition:none!important }
+    ${id}:not([data-open]) { display:none!important }
+    ${id}[data-preparing]:not([data-open]) { display:block!important; visibility:hidden!important; pointer-events:none!important }
     ${id} > .pcm-window-grip {
       all:unset; position:absolute; right:0; bottom:0; width:26px; height:26px; z-index:1;
       cursor:nwse-resize; touch-action:none; user-select:none; -webkit-touch-callout:none;
@@ -38,14 +37,6 @@ export function installPluginWindow(dialog) {
       filter:drop-shadow(0 1px 0 #fff9);
     }
     ${id} > .pcm-window-grip:is(:hover,:focus-visible,:active) { color:#447d94 }
-    ${id} > .pcm-window-outline {
-      all:unset; position:absolute; box-sizing:border-box; pointer-events:none; z-index:2;
-      border-radius:10px; border:2px solid #6592ac; box-shadow:0 0 0 1px #fff9,inset 0 0 0 1px #fff9;
-      background:#6592ac0a;
-    }
-    ${id} > .pcm-window-outline[hidden] { display:none!important }
-    ${id}[data-sizing] > iframe { border-radius:inherit }
-    ${id}[data-sizing] > .pcm-window-grip { opacity:0 }
     ${id}[data-quick] > .pcm-window-grip { display:none!important }
     @media (pointer:coarse) { ${id} > .pcm-window-grip { width:32px; height:32px } }
   `;
@@ -54,20 +45,22 @@ export function installPluginWindow(dialog) {
   grip.className = 'pcm-window-grip';
   grip.title = '拖动调整窗口大小，方向键微调，双击或按 Home 恢复默认位置和大小';
   grip.setAttribute('aria-label', '调整酒馆盒子窗口大小');
-  const outline = document.createElement('div');
-  outline.className = 'pcm-window-outline';
-  outline.hidden = true;
-  outline.setAttribute('aria-hidden', 'true');
-  dialog.append(style, grip, outline);
+  dialog.append(style, grip);
+  // 避免快速拖动结束后，浏览器将下一次点按当作停止惯性滚动。
+  grip.addEventListener('touchmove', event => {
+    if (drag && event.cancelable) event.preventDefault();
+  }, {passive:false});
 
   let drag = null, size = null, position = null, moving = null;
-  let frame = 0, timer = 0;
+  let frame = 0;
   const set = (name, value) => dialog.style.setProperty(name, value, 'important');
+  const centered = 'translate(-50%, -50%)';
   function place() {
-    // 视口缩小或横竖屏切换时仍保留关闭按钮和把手。
+    // ST 手机版的 html 带 transform，body 固定，html 高度可能为 0，不能用 inset:0 + auto 居中。
     const pinned = position && !dialog.hasAttribute('data-quick');
-    set('margin', pinned ? '0' : 'auto');
-    set('inset', pinned ? 'auto' : '0');
+    set('margin', '0');
+    set('inset', pinned ? 'auto' : '50dvh auto auto 50vw');
+    set('transform', pinned ? 'none' : centered);
     if (pinned) moveToPosition();
   }
   function moveToPosition() {
@@ -83,44 +76,47 @@ export function installPluginWindow(dialog) {
     set('border-radius', quick ? '16px' : '10px');
     place();
   };
-  // 拖动过程只绘制边框。短暂停留或松手即更新 iframe，不让长列表逐像素重排。
-  const commit = () => {
-    cancelAnimationFrame(frame);
+  // 同一帧只应用最后一个指针位置，直接改变可见 iframe 的尺寸。
+  function resize() {
     frame = 0;
-    clearTimeout(timer);
-    outline.hidden = true;
-    dialog.removeAttribute('data-sizing');
-    set('overflow', 'hidden');
     if (!drag?.next) return;
-    size = drag.next;
+    const next = drag.next;
     drag.next = null;
-    apply();
-    drag.current = size;
-  };
-  function preview() {
-    frame = 0;
-    const {current, next, rect} = drag;
-    outline.style.left = (rect.anchored ? 0 : (current.width - next.width) / 2) + 'px';
-    outline.style.top = (rect.anchored ? 0 : (current.height - next.height) / 2) + 'px';
-    outline.style.width = next.width + 'px';
-    outline.style.height = next.height + 'px';
-    if (outline.hidden) {
-      dialog.setAttribute('data-sizing', '');
-      set('overflow', 'visible');
-      outline.hidden = false;
+    if (size?.width !== next.width) set('width', next.width + 'px');
+    if (size?.height !== next.height) set('height', next.height + 'px');
+    size = next;
+    if (position) moveToPosition();
+  }
+  function finishMove() {
+    if (!moving) return;
+    const {next, width, height} = moving;
+    moving = null;
+    if (next) {
+      position = next;
+      size = {width:Math.round(width), height:Math.round(height)};
+      apply();
     }
+    set('will-change', 'auto');
   }
   const stop = () => {
-    moving = null;
+    finishMove();
     if (!drag) return;
-    commit();
+    cancelAnimationFrame(frame);
+    resize();
     const { id } = drag;
     drag = null;
+    onSizing(false);
     if (grip.hasPointerCapture(id)) grip.releasePointerCapture(id);
     window.removeEventListener('blur', stop);
     window.removeEventListener('resize', stop);
   };
-  const reset = () => { stop(); size = position = null; apply(); };
+  const reset = () => {
+    stop();
+    onSizing(true);
+    size = position = null;
+    apply();
+    onSizing(false);
+  };
   function rectOfWindow() {
     const {left, top, width, height} = dialog.getBoundingClientRect();
     return {left, top, width, height, anchored: Boolean(position)};
@@ -129,19 +125,18 @@ export function installPluginWindow(dialog) {
     if (drag || !event.isPrimary || event.button !== 0) return;
     event.preventDefault();
     grip.setPointerCapture(event.pointerId);
-    moving = null;
+    finishMove();
     const rect = rectOfWindow();
     if (position) position = {left:rect.left, top:rect.top};
-    drag = { id: event.pointerId, x: event.clientX, y: event.clientY, rect, current:rect };
+    drag = { id: event.pointerId, x: event.clientX, y: event.clientY, rect };
+    onSizing(true);
     window.addEventListener('blur', stop);
     window.addEventListener('resize', stop);
   });
   grip.addEventListener('pointermove', event => {
     if (!drag || drag.id !== event.pointerId) return;
     drag.next = resizedWindow(drag.rect, event.clientX - drag.x, event.clientY - drag.y, window);
-    if (!frame) frame = requestAnimationFrame(preview);
-    clearTimeout(timer);
-    timer = setTimeout(commit, 140);
+    if (!frame) frame = requestAnimationFrame(resize);
   });
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
     grip.addEventListener(type, event => { if (drag?.id === event.pointerId) stop(); });
@@ -155,25 +150,29 @@ export function installPluginWindow(dialog) {
     size = resizedWindow(rectOfWindow(), ...delta, window);
     apply();
   });
-  dialog.addEventListener('close', stop);
   const configure = quick => {
     stop();
     dialog.toggleAttribute('data-quick', quick);
     apply();
   };
+  configure.stop = stop;
   configure.move = ({phase, dx, dy} = {}) => {
-    if (drag || !dialog.open || dialog.hasAttribute('data-quick')) return;
-    if (phase === 'start') { moving = rectOfWindow(); return; }
-    if (phase === 'end') { moving = null; return; }
+    if (drag || !dialog.hasAttribute('data-open') || dialog.hasAttribute('data-quick')) return;
+    if (phase === 'start') {
+      finishMove();
+      moving = rectOfWindow();
+      set('will-change', 'transform');
+      return;
+    }
+    if (phase === 'end') { finishMove(); return; }
     if (phase === 'reset') { reset(); return; }
     if (!moving || phase !== 'move' || !Number.isFinite(dx) || !Number.isFinite(dy)) return;
     const next = movedWindow(moving, dx, dy, window);
-    if (position?.left === next.left && position?.top === next.top) return;
-    position = next;
-    if (moving.pinned) return moveToPosition();
-    moving.pinned = true;
-    size = {width: Math.round(moving.width), height: Math.round(moving.height)};
-    apply();
+    if (moving.next?.left === next.left && moving.next?.top === next.top) return;
+    // 移动期间只平移已有画面，结束时才提交位置，避免每步都重排酒馆。
+    moving.next = next;
+    const origin = moving.anchored ? '' : centered + ' ';
+    set('transform', `${origin}translate3d(${next.left - moving.left}px,${next.top - moving.top}px,0)`);
   };
   return configure;
 }

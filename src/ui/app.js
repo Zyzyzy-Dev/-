@@ -857,13 +857,19 @@ function setupViewportPin(dialog){const touchLikely=matchMedia('(pointer: coarse
   const applyIme=()=>{const h=readKeyboardH();if(h===keyboardH)return;const vv=window.visualViewport;console.debug('[preset-compare-migrator] ime spacer',{keyboard:h,host:bridgeKeyboard,inner:window.innerHeight,vv:vv?vv.height:0});keyboardH=h;spacer.style.height=(h>80?h+16:0)+'px';if(h>80){const f=document.activeElement;if(isEditable(f)){const r=f.getBoundingClientRect(),over=r.bottom+h-dialog.clientHeight+16;if(over>0)dialog.scrollTop+=over;}}};
   /* 宿主模块通过 TauriTavern layout-kit.subscribeLayout 转发 IME；标准 ST 不加载该适配器。 */
   const offEnvironment=onHostEnvironment(environment=>{bridgeKeyboard=Math.max(0,Number(environment.keyboardOffset)||0);applyIme();});
+  // 手动缩放也会降低 iframe 高度。暂时解除键盘锁高，松手后按新高度继续编辑。
+  const offSizing=host.on('window-sizing',active=>{
+    unfreeze();
+    applyIme();
+    if(!active&&document.hasFocus()&&isEditable(document.activeElement))freeze();
+  });
   dialog.addEventListener('focusin',e=>{if(!isEditable(e.target))return;freeze();applyIme();});
   dialog.addEventListener('focusout',e=>{if(isEditable(e.target)&&!isEditable(e.relatedTarget))unfreeze();});
   const onVv=()=>applyIme();
   window.addEventListener('resize',onVv);if(window.visualViewport)window.visualViewport.addEventListener('resize',onVv);
   /* iframe 自身视口事件与轮询兜底仍保留，覆盖普通浏览器键盘模式。 */
   let styleObserver=null;try{styleObserver=new MutationObserver(onVv);styleObserver.observe(document.documentElement,{attributes:true,attributeFilter:['style']});}catch{}
-  const imeTimer=setInterval(applyIme,500);return()=>{window.removeEventListener('resize',onVv);if(window.visualViewport)window.visualViewport.removeEventListener('resize',onVv);if(styleObserver)styleObserver.disconnect();offEnvironment();clearInterval(imeTimer);};}
+  const imeTimer=setInterval(applyIme,500);return()=>{window.removeEventListener('resize',onVv);if(window.visualViewport)window.visualViewport.removeEventListener('resize',onVv);if(styleObserver)styleObserver.disconnect();offEnvironment();offSizing();clearInterval(imeTimer);};}
 let viewportPinCleanup=null;
 /* 关闭即销毁：面板 DOM/监听/观察者/定时器全部释放，重开由 shell() 重建（state 数据保留，秒恢复）。幂等；
    销毁时强制交互锁归零并 flush 待重载（渲染空守卫跳过，仅同步数据），防锁泄漏卡死后续 PRESET_CHANGED。 */
@@ -1734,6 +1740,15 @@ async function startApplication(){
       console.error('[preset-compare-migrator] init failed',error);
       host.notify('open-failed',{openId:payload?.openId});
     }
+  });
+  host.on('resume',payload=>{
+    if(toolboxView!=='home')return;
+    if(payload?.editorQuick)showEditor(true);
+    else if(payload?.personaQuick)showPersonaWorkbench();
+    else if(payload?.apiQuick)showApiManager();
+  });
+  host.on('window-sizing',active=>{
+    document.getElementById(APP_ID+'-dialog')?.toggleAttribute('data-window-sizing',active);
   });
   host.on('request-close',()=>void requestPanelClose());
   host.on('host-closed',()=>{

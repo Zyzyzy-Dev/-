@@ -14,6 +14,10 @@
 .pcm-dialog .pcm-pane .pcm-group-toggle{min-height:22px;padding:1px 0;line-height:1.2;gap:4px}
 .pcm-dialog .pcm-pane .pcm-group-actions .menu_button{height:24px!important;min-height:24px!important;padding:2px 7px!important;font-size:10px!important;border-radius:7px!important;box-shadow:none!important}
 .pcm-pane-resizer{display:none}
+/* 仅在拉动外窗时跳过远离视口的行。松手恢复完整布局，避免影响拖拽命中与滚动。 */
+.pcm-dialog[data-window-sizing]:not(.pcm-touch-dragging) .pcm-list .pcm-row{
+  content-visibility:auto!important;contain-intrinsic-block-size:auto 26px!important;transition:none!important
+}
 @media(min-width:901px){
   /* 主窗口拉矮时仍保留列表操作区，更矮时让整个编辑区纵向滚动。 */
   .pcm-dialog .pcm-app{min-height:580px}

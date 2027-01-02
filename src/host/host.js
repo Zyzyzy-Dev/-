@@ -1958,12 +1958,20 @@ function applyImportantStyles(element, styles) {
 }
 
 function createHostDialog() {
-  const dialog = document.createElement('dialog');
+  // ST 将任意 dialog[open] 当成顶层弹窗，并会把酒馆自己的提示移入其中。
+  // 宿主只挂普通浮窗，内页的确认框由 iframe 自己管理。
+  const dialog = document.createElement('div');
   dialog.id = `${APP_ID}-host`;
+  dialog.setAttribute('role', 'dialog');
+  dialog.setAttribute('aria-modal', 'false');
   dialog.setAttribute('aria-label', APP_TITLE);
   applyImportantStyles(dialog, {
     position: 'fixed',
     inset: '0',
+    'z-index': '30000',
+    'box-sizing': 'border-box',
+    'pointer-events': 'auto',
+    contain: 'layout paint',
     'max-width': 'calc(100vw - 8px)',
     'max-height': 'calc(100dvh - 8px)',
     'min-width': '0',
@@ -2016,13 +2024,19 @@ class AppHost {
   }
 
   open(apiQuick = false, editorQuick = false, personaQuick = false) {
+    // 外面仍可点入口。已有编辑窗口时原地唤回，避免重建界面丢掉正在输入的草稿。
+    if (this.openRequested && this.dialog?.hasAttribute('data-open')) {
+      this.iframe.focus({preventScroll:true});
+      this.sendEvent('resume', {apiQuick, editorQuick, personaQuick});
+      return;
+    }
     this.apiQuick = apiQuick;this.editorQuick=editorQuick;this.personaQuick=personaQuick;
     this.openRequested = true;
     this.openId++;
     if (!this.dialog?.isConnected) this.mount();
     this.sizeWindow(apiQuick);
-    // 先以实际宽高排版，等内页已创建再进入模态，加载中酒馆仍然可见、可用。
-    if (!this.dialog.open) this.dialog.setAttribute('data-preparing', '');
+    // 等内页在实际宽高下完成首帧准备，再展示浮窗。
+    this.dialog.setAttribute('data-preparing', '');
     if (this.uiReady) this.sendOpen();
   }
 
@@ -2033,12 +2047,8 @@ class AppHost {
   reveal(openId) {
     if (!this.openRequested || openId !== this.openId) return;
     this.dialog.removeAttribute('data-preparing');
-    try {
-      if (!this.dialog.open) this.dialog.showModal();
-    } catch (error) {
-      console.error(`[${APP_ID}] open host dialog failed`, error);
-      this.dialog.setAttribute('open', '');
-    }
+    this.dialog.setAttribute('data-open', '');
+    this.iframe?.focus({preventScroll:true});
   }
 
   requestClose() {
@@ -2047,16 +2057,11 @@ class AppHost {
   }
 
   close() {
-    if (!this.openRequested && !this.dialog?.open) return;
+    if (!this.openRequested && !this.dialog?.hasAttribute('data-open')) return;
     this.openRequested = false;
     this.dialog?.removeAttribute('data-preparing');
-    if (this.dialog?.open) {
-      try {
-        this.dialog.close();
-      } catch {
-        this.dialog.removeAttribute('open');
-      }
-    }
+    this.sizeWindow?.stop?.();
+    this.dialog?.removeAttribute('data-open');
     // 同一端口先发收尾再接收下次打开，避免异步 close 事件误关重开的页面。
     this.sendEvent('host-closed');
   }
@@ -2065,21 +2070,13 @@ class AppHost {
     const mounted = createHostDialog();
     this.dialog = mounted.dialog;
     this.iframe = mounted.iframe;
-    this.sizeWindow = installPluginWindow(this.dialog);
-    let backdropPointer = false;
-    const outside = event => {
-      const rect = this.dialog.getBoundingClientRect();
-      return event.target === this.dialog && (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom);
-    };
-    this.dialog.addEventListener('pointerdown', event => { backdropPointer = outside(event); });
-    this.dialog.addEventListener('click', event => {
-      if (this.apiQuick && backdropPointer && outside(event)) this.requestClose();
-      backdropPointer = false;
-    });
-    this.dialog.addEventListener('cancel', event => {event.preventDefault();this.requestClose();});
-    this.dialog.addEventListener('close', () => {
-      if (this.dialog.open || this.dialog.hasAttribute('data-preparing')) return;
-      this.close();
+    this.sizeWindow = installPluginWindow(this.dialog, active => this.sendEvent('window-sizing', active));
+    // 仅 API 快切保留点外部收起。普通窗口不拦截酒馆的点击、键盘和滚动。
+    document.addEventListener('pointerdown', event => {
+      if (this.apiQuick && this.dialog.hasAttribute('data-open') && !this.dialog.contains(event.target)) this.requestClose();
+    }, true);
+    this.dialog.addEventListener('keydown', event => {
+      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); this.requestClose(); }
     });
     this.bindEnvironment();
     this.bindTavernEvents();
@@ -2156,6 +2153,7 @@ class AppHost {
 
   connect() {
     this.port?.close();
+    this.lastEnvironment = null;
     const channel = new MessageChannel();
     this.port = channel.port1;
     this.uiReady = false;
@@ -2244,11 +2242,13 @@ class AppHost {
     window.addEventListener('resize', schedule, { passive: true });
     window.visualViewport?.addEventListener('resize', schedule, { passive: true });
     window.visualViewport?.addEventListener('scroll', schedule, { passive: true });
-    const observer = new MutationObserver(schedule);
+    const observer = new MutationObserver(records => {
+      if (records.some(record => record.target !== this.dialog)) schedule();
+    });
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style'] });
     // 活跃 IME 表面切换（data-tt-ime-active 只是布尔标记）或其内联 style 变化
     // （--tt-ime-bottom 由 TT 原生桥写在目标元素内联 style 上）都要重发环境快照。
-    observer.observe(document.body, { attributes: true, attributeFilter: ['class', 'style'], subtree: true });
+    observer.observe(document.body, { attributes: true, attributeFilter: ['class', 'style', 'data-tt-ime-active'], subtree: true });
     document.addEventListener('focusin', schedule, true);
     document.addEventListener('focusout', schedule, true);
   }
@@ -2296,7 +2296,11 @@ class AppHost {
   }
 
   sendEnvironment() {
+    if (!this.uiReady) return;
     const environment = this.environmentSnapshot();
+    const signature = JSON.stringify(environment);
+    if (signature === this.lastEnvironment) return;
+    this.lastEnvironment = signature;
     this.sendEvent('environment', environment);
   }
 }
