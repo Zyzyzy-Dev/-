@@ -52,6 +52,24 @@ export function installPluginWindow(dialog, onSizing = () => {}) {
   }, {passive:false});
 
   let drag = null, size = null, position = null, moving = null;
+  // 主窗口在本机记忆。未移动时保留居中模式，屏幕临时变窄只由 CSS 限制可见范围。
+  const geometryKey = dialog.id + '.geometry';
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(geometryKey));
+    const {width, height} = saved?.size ?? {};
+    if (Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0) {
+      size = {width:Math.max(320, width), height:Math.max(360, height)};
+      const {left, top} = saved.position ?? {};
+      if (Number.isFinite(left) && Number.isFinite(top)) position = {left, top};
+    }
+  } catch { /* 禁用存储或记录损坏时使用默认窗口。 */ }
+  function rememberGeometry() {
+    if (dialog.hasAttribute('data-quick')) return;
+    try {
+      if (size) window.localStorage.setItem(geometryKey, JSON.stringify({size, position}));
+      else window.localStorage.removeItem(geometryKey);
+    } catch { /* 存储不可用时仍保留本页的调整。 */ }
+  }
   let frame = 0;
   const set = (name, value) => dialog.style.setProperty(name, value, 'important');
   const centered = 'translate(-50%, -50%)';
@@ -82,6 +100,7 @@ export function installPluginWindow(dialog, onSizing = () => {}) {
     if (!drag?.next) return;
     const next = drag.next;
     drag.next = null;
+    drag.changed = true;
     if (size?.width !== next.width) set('width', next.width + 'px');
     if (size?.height !== next.height) set('height', next.height + 'px');
     size = next;
@@ -93,8 +112,9 @@ export function installPluginWindow(dialog, onSizing = () => {}) {
     moving = null;
     if (next) {
       position = next;
-      size = {width:Math.round(width), height:Math.round(height)};
+      size ??= {width:Math.round(width), height:Math.round(height)};
       apply();
+      rememberGeometry();
     }
     set('will-change', 'auto');
   }
@@ -103,8 +123,9 @@ export function installPluginWindow(dialog, onSizing = () => {}) {
     if (!drag) return;
     cancelAnimationFrame(frame);
     resize();
-    const { id } = drag;
+    const { id, changed } = drag;
     drag = null;
+    if (changed) rememberGeometry();
     onSizing(false);
     if (grip.hasPointerCapture(id)) grip.releasePointerCapture(id);
     window.removeEventListener('blur', stop);
@@ -115,6 +136,7 @@ export function installPluginWindow(dialog, onSizing = () => {}) {
     onSizing(true);
     size = position = null;
     apply();
+    rememberGeometry();
     onSizing(false);
   };
   function rectOfWindow() {
@@ -149,6 +171,7 @@ export function installPluginWindow(dialog, onSizing = () => {}) {
     event.preventDefault();
     size = resizedWindow(rectOfWindow(), ...delta, window);
     apply();
+    rememberGeometry();
   });
   const configure = quick => {
     stop();
